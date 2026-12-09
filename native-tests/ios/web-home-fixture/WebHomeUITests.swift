@@ -15,7 +15,7 @@ final class WebHomeUITests: XCTestCase {
         XCTAssertTrue(origin.hasPrefix("https://127.0.0.1:"))
         app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         launchApp("initial")
-        _ = disclosure("別の接続先", timeout: 20)
+        _ = disclosure("別のTakosumiでログイン", timeout: 20)
     }
 
     private func launchApp(_ stage: String) {
@@ -48,7 +48,11 @@ final class WebHomeUITests: XCTestCase {
         let url = try XCTUnwrap(URL(string: address))
         let host = try XCTUnwrap(url.host)
         let port = try XCTUnwrap(url.port)
-        XCTAssertTrue(app.staticTexts["表示中のサイト \(host):\(port)"].waitForExistence(timeout: 10))
+        let label = "表示中のサイト \(host):\(port)"
+        let site = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", label),
+                                             object: app.buttons["メニュー"].firstMatch)
+        XCTAssertEqual(XCTWaiter.wait(for: [site], timeout: 10), .completed)
+        XCTAssertFalse(app.staticTexts[label].exists, "WebHome must not show a persistent site row")
     }
 
     private func connection(_ name: String) -> XCUIElement {
@@ -79,7 +83,7 @@ final class WebHomeUITests: XCTestCase {
     }
 
     private func addConnection(_ name: String, savedConnections: Bool = false) {
-        let summary = disclosure(savedConnections ? "接続先を追加" : "別の接続先")
+        let summary = disclosure(savedConnections ? "ログイン先を追加" : "別のTakosumiでログイン")
         summary.tap()
         let nameInput = app.webViews.textFields.matching(NSPredicate(format: "placeholderValue == %@", "自分のTakosumi")).firstMatch
         let urlInput = app.webViews.textFields.matching(NSPredicate(format: "placeholderValue == %@", "https://takosumi.example.com")).firstMatch
@@ -112,6 +116,10 @@ final class WebHomeUITests: XCTestCase {
     private func picker() {
         menu("接続先を切り替える")
         XCTAssertTrue(connection("Work").waitForExistence(timeout: 10))
+    }
+
+    private func close() {
+        menu("閉じる")
     }
 
     private func home() {
@@ -228,10 +236,10 @@ final class WebHomeUITests: XCTestCase {
         expectDraft("personal-draft")
         home()
         expect("Fixture home Personal")
-        app.buttons["閉じる"].tap()
+        close()
         XCTAssertTrue(connection("Work").waitForExistence(timeout: 10))
         reopen("Work")
-        app.buttons["閉じる"].tap()
+        close()
         XCTAssertTrue(connection("Work").waitForExistence(timeout: 10))
 
         // Both native screens are closed. The actual shared confirmation must
@@ -252,14 +260,14 @@ final class WebHomeUITests: XCTestCase {
         expect("Fixture home Work")
         link("📝 Notes")
         expectDraft("")
-        app.buttons["閉じる"].tap()
+        close()
         XCTAssertTrue(connection("Personal").waitForExistence(timeout: 10))
         reopen("Personal")
         expect("Fixture home Personal")
         expect("Instance data instance-Personal")
         link("📝 Notes")
         expectDraft("personal-draft")
-        app.buttons["閉じる"].tap()
+        close()
         XCTAssertTrue(connection("Work").waitForExistence(timeout: 10))
     }
 

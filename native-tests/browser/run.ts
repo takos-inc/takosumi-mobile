@@ -138,7 +138,7 @@ try {
       await delay(25); // Component readiness only.
     }
   }
-  const officialButton = "[...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'Takosumiを使う')";
+  const officialButton = "[...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'Takosumiにログイン')";
   await navigateFixture(fixtureUrl, 3);
   await check(`!(${officialButton})`, "Returning profiles were replaced by the first-run choice");
   const initial = await evaluate("resetFixture.snapshot().saved");
@@ -227,7 +227,16 @@ try {
   await check(`(${officialButton}) && !document.querySelector('#connection-setup').open && resetFixture.snapshot().opened.length === 0 && resetFixture.snapshot().saved === null`,
     "First run should offer the official site without exposing the custom form or opening a site");
   await screenshot("mobile-first-connection", 390, 844, true);
+  await check(`(() => {
+    const bounds = (${officialButton}).getBoundingClientRect();
+    return bounds.top > innerHeight * 0.3 && bounds.bottom < innerHeight * 0.65;
+  })()`, "The primary sign-in action is too close to a screen edge");
   await screenshot("small-first-connection", 320, 640, true);
+  await command("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] });
+  await screenshot("dark-first-connection", 390, 844, true);
+  await check("getComputedStyle(document.body).backgroundColor === 'rgb(16, 17, 19)'",
+    "Sign-in did not follow the device's dark appearance");
+  await command("Emulation.setEmulatedMedia", { features: [] });
   await evaluate(`(() => { const button = ${officialButton}; button.click(); button.click(); })()`);
   const official = await evaluate("resetFixture.snapshot()");
   assert.equal(official.saved.length, 1, "One selection must create one profile");
@@ -248,8 +257,13 @@ try {
   await check(`Boolean(${officialButton})`, "The first-run option did not return after removing the only connection");
 
   await navigateFixture(`${fixtureUrl}?empty=custom`, 0);
+  await check("document.querySelector('#connection-setup > summary').textContent === '別のTakosumiでログイン'",
+    "The other Takosumi option is not presented as a sign-in");
   await evaluate("document.querySelector('#connection-setup > summary').click()");
   await check("document.querySelector('#connection-setup').open", "The custom connection form did not open");
+  await screenshot("landscape-custom-sign-in", 640, 320, true);
+  await check("document.querySelector('.web-heading').getBoundingClientRect().top >= 0",
+    "An expanded sign-in form pushes the heading above the scrollable viewport");
   await evaluate(`(() => {
     const field = document.querySelector('#connection-url');
     field.value = 'https://self-hosted.example';

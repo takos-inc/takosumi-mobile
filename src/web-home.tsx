@@ -224,14 +224,14 @@ export function WebHome(props: {
   }
 
   return (
-    <main class="web-home">
+    <main class="web-home" classList={{ "web-sign-in": !connections().length }}>
       <header class="web-heading">
-        <img class="web-mark" src="/brand/takosumi.png" width="44" height="44" alt="" />
+        <img class="web-mark" src="/brand/takosumi.png" width="64" height="64" alt="" />
         <h1>Takosumi</h1>
       </header>
-      <section aria-label="接続先">
+      <section aria-label="ログイン先">
         <Show when={connections().length}>
-          <h2>接続先</h2>
+          <h2>ログイン先</h2>
           <ul class="web-connections">
             <For each={connections()}>{(connection) => (
               <li>
@@ -283,14 +283,14 @@ export function WebHome(props: {
         <Show when={connectionsLoaded && !connections().length}>
           <button class="web-primary" type="button" disabled={locked()}
             onClick={() => addConnection(OFFICIAL_TAKOSUMI_ORIGIN, "Takosumi")}>
-            Takosumiを使う
+            Takosumiにログイン
           </button>
           <p class="web-official-origin">app.takosumi.com</p>
         </Show>
         <details class="web-setup" id="connection-setup" ref={(element) => { setupDetails = element; }}>
-          <summary>{connections().length ? "接続先を追加" : "別の接続先"}</summary>
+          <summary>{connections().length ? "ログイン先を追加" : "別のTakosumiでログイン"}</summary>
           <form onSubmit={(event) => { event.preventDefault(); addConnection(url(), name()); }}>
-            <label for="connection-url">接続先URL</label>
+            <label for="connection-url">TakosumiのURL</label>
             <input id="connection-url" type="url" required autocomplete="url"
               placeholder="https://takosumi.example.com" value={url()} disabled={locked()}
               onInput={(event) => setUrl(event.currentTarget.value)} />

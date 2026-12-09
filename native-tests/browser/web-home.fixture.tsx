@@ -87,6 +87,7 @@ const fixture = {
 declare global { interface Window { resetFixture: typeof fixture } }
 window.resetFixture = fixture;
 render(() => <WebHome
+  allowLegacyMobile
   permissionPrompts={permissionPrompts()}
   storage={storage}
   open={async (connection) => { opened.push(connection); }}

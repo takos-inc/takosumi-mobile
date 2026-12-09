@@ -1,9 +1,9 @@
 # Takosumi Mobile
 
 The Tauri Takosumi client for Android, iOS, Windows, macOS and Linux. A fresh
-launch offers app.takosumi.com and a separate option to enter another HTTPS
-origin. Choose a Takosumi instance and use that site's Web sign-in, home and
-apps in the App. On the connection picker, the last opened connection offers
+launch offers sign-in at app.takosumi.com or a separate option to log in on
+another Takosumi site. Each site serves its own sign-in, home and apps.
+On the sign-in screen, the last opened connection offers
 to continue in the same profile. Removal and local site data controls are
 under each connection's settings.
 The previous iOS/Android client and its saved credentials remain available
@@ -14,9 +14,11 @@ through an explicit choice.
 The Web client retains connection selection while opening Takosumi's own Web
 sign-in, app home and management screens. Apps linked by the Web home open in
 plain native WebViews within the same browsing profile. On Android and iOS,
-**Takosumiホーム** in the toolbar returns to the connected site's home. The menu
-offers **接続先を切り替える**. A popup closes back to its opener, and the current
-site's host stays visible. Pages receive no
+Web content starts at the top of the safe area. The controls below it offer
+**Takosumiホーム** and a menu with the current site and connection switching.
+Android uses the system Back gesture or button. iOS also provides Back in
+the lower controls. Popups show their own site above their content and close
+back to their opener. Pages receive no
 Tauri IPC, native credential or management-API adapter.
 
 Browser preview: `bun run dev`, then open `http://localhost:1450/`. The preview

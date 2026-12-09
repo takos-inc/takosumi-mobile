@@ -1094,10 +1094,8 @@ final class AppScreenCoordinator {
     }
 }
 
-/// One installed app in a WKWebView under a thin bar: the current host (always
-/// visible; there is no address field), back, reload, close and a menu with
-/// share, the browser view, Safari, the app's declared native app,
-/// 開き方を変える and switch apps.
+/// A Web home leads with its content and keeps Back/Home/menu at the bottom.
+/// Legacy screens and popups retain the full host bar above their content.
 final class AppScreenViewController: UIViewController {
     private static let barColor = BrowserView.barColor
     private static let promptCooldown: TimeInterval = 5
@@ -1117,11 +1115,18 @@ final class AppScreenViewController: UIViewController {
     private let hostLabel = UILabel()
     private let backButton = UIButton(type: .system)
     private let homeButton = UIButton(type: .system)
+    private let compactSpacer = UIView()
     private let reloadButton = UIButton(type: .system)
     private let menuButton = UIButton(type: .system)
     private let closeButton = UIButton(type: .system)
     private let progressView = UIProgressView(progressViewStyle: .bar)
     private let container = UIView()
+    private var fullChromeConstraints: [NSLayoutConstraint] = []
+    private var compactChromeConstraints: [NSLayoutConstraint] = []
+    private var legacyKeyboardBottomConstraint: NSLayoutConstraint?
+    private var legacyKeyboardObservers: [NSObjectProtocol] = []
+    private var compactChrome = false
+    private var menuSiteLabel: String?
 
     init(coordinator: AppScreenCoordinator, session: AppScreenSession) {
         self.coordinator = coordinator
@@ -1134,7 +1139,16 @@ final class AppScreenViewController: UIViewController {
         fatalError("init(coder:) is not supported")
     }
 
-    override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
+    deinit {
+        for observer in legacyKeyboardObservers { NotificationCenter.default.removeObserver(observer) }
+    }
+
+    override var preferredStatusBarStyle: UIStatusBarStyle {
+        if compactChrome {
+            return traitCollection.userInterfaceStyle == .dark ? .lightContent : .darkContent
+        }
+        return .lightContent
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -1182,6 +1196,8 @@ final class AppScreenViewController: UIViewController {
             attach(next)
             // The same session may come back with another declared app.
             menuButton.menu = makeMenu()
+            updateBar()
+            updateProgress()
         }
     }
 
@@ -1241,8 +1257,10 @@ final class AppScreenViewController: UIViewController {
         reloadButton.addTarget(self, action: #selector(reloadTapped), for: .touchUpInside)
         configure(menuButton, symbol: "ellipsis.circle", label: "メニュー")
         menuButton.showsMenuAsPrimaryAction = true
+        compactSpacer.isAccessibilityElement = false
+        compactSpacer.isHidden = true
 
-        for item in [closeButton, backButton, homeButton, hostLabel, reloadButton, menuButton] as [UIView] {
+        for item in [closeButton, backButton, homeButton, hostLabel, reloadButton, compactSpacer, menuButton] as [UIView] {
             bar.addArrangedSubview(item)
         }
 
@@ -1257,8 +1275,32 @@ final class AppScreenViewController: UIViewController {
         view.addSubview(progressView)
         view.addSubview(container)
         let guide = view.safeAreaLayoutGuide
-        NSLayoutConstraint.activate([
+        fullChromeConstraints = [
             bar.topAnchor.constraint(equalTo: guide.topAnchor),
+            container.topAnchor.constraint(equalTo: progressView.bottomAnchor),
+            container.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ]
+        let compactBottom: NSLayoutConstraint
+        if #available(iOS 15.0, *) {
+            // At rest the keyboard guide's top is the safe-area bottom; a
+            // docked keyboard moves it up without touching legacy chrome.
+            compactBottom = bar.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor)
+        } else {
+            compactBottom = bar.bottomAnchor.constraint(equalTo: guide.bottomAnchor)
+            legacyKeyboardBottomConstraint = compactBottom
+            for name in [UIResponder.keyboardWillChangeFrameNotification, UIResponder.keyboardWillHideNotification] {
+                legacyKeyboardObservers.append(NotificationCenter.default.addObserver(
+                    forName: name, object: nil, queue: .main) { [weak self] note in
+                        self?.updateLegacyKeyboardBottom(note)
+                    })
+            }
+        }
+        compactChromeConstraints = [
+            compactBottom,
+            container.topAnchor.constraint(equalTo: guide.topAnchor),
+            container.bottomAnchor.constraint(equalTo: bar.topAnchor),
+        ]
+        NSLayoutConstraint.activate([
             bar.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: 4),
             bar.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -4),
             bar.heightAnchor.constraint(equalToConstant: 44),
@@ -1266,11 +1308,43 @@ final class AppScreenViewController: UIViewController {
             progressView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             progressView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             progressView.heightAnchor.constraint(equalToConstant: 2),
-            container.topAnchor.constraint(equalTo: progressView.bottomAnchor),
             container.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             container.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            container.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
+        NSLayoutConstraint.activate(fullChromeConstraints)
+    }
+
+    private func setCompactChrome(_ compact: Bool) {
+        guard compactChrome != compact else { return }
+        NSLayoutConstraint.deactivate(compactChrome ? compactChromeConstraints : fullChromeConstraints)
+        NSLayoutConstraint.activate(compact ? compactChromeConstraints : fullChromeConstraints)
+        compactChrome = compact
+        view.backgroundColor = compact ? .secondarySystemBackground : Self.barColor
+        container.backgroundColor = compact ? .systemBackground : .white
+        let tint: UIColor = compact ? .label : .white
+        for button in [closeButton, backButton, homeButton, reloadButton, menuButton] {
+            button.tintColor = tint
+        }
+        setNeedsStatusBarAppearanceUpdate()
+    }
+
+    /// The app target can still run on iOS 14, before keyboardLayoutGuide.
+    /// Follow only a full-width docked keyboard in that fallback.
+    private func updateLegacyKeyboardBottom(_ note: Notification) {
+        guard let constraint = legacyKeyboardBottomConstraint,
+              let window = viewIfLoaded?.window,
+              let screenFrame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
+        let inWindow = window.convert(screenFrame, from: window.screen.coordinateSpace)
+        let inView = view.convert(inWindow, from: window)
+        let docked = inView.maxY >= view.bounds.maxY - 2 &&
+            inView.minX <= 2 && inView.maxX >= view.bounds.maxX - 2
+        let overlap = docked ? max(0, view.safeAreaLayoutGuide.layoutFrame.maxY - inView.minY) : 0
+        constraint.constant = -overlap
+        guard compactChrome else { return }
+        let duration = note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? TimeInterval ?? 0.25
+        UIView.animate(withDuration: duration, delay: 0, options: .beginFromCurrentState) {
+            self.view.layoutIfNeeded()
+        }
     }
 
     private func configure(_ button: UIButton, symbol: String, label: String) {
@@ -1299,6 +1373,8 @@ final class AppScreenViewController: UIViewController {
             },
         ]
         if !session.popup && session.webHome {
+            actions.insert(UIAction(title: trustedSiteLabel(), image: UIImage(systemName: "lock.shield"),
+                                    attributes: .disabled) { _ in }, at: 0)
             actions.append(UIAction(title: "再読み込み", image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in
                 self?.session.webView.reload()
             })
@@ -1325,13 +1401,18 @@ final class AppScreenViewController: UIViewController {
                 self?.switchApps()
             })
         }
-        if session.popup || !session.webHome {
-            actions.append(
-                UIAction(title: "閉じる", image: UIImage(systemName: "xmark"), attributes: .destructive) { [weak self] _ in
-                    self?.closeScreen()
-                })
-        }
+        actions.append(
+            UIAction(title: "閉じる", image: UIImage(systemName: "xmark"), attributes: .destructive) { [weak self] _ in
+                self?.closeScreen()
+            })
         return UIMenu(title: "", children: actions)
+    }
+
+    private func trustedSiteLabel() -> String {
+        guard let url = session.navigator.committedURL, url.scheme?.lowercased() == "https" else {
+            return "表示中のサイト 未確認"
+        }
+        return "表示中のサイト \(AppScreenPolicy.displayHost(url))"
     }
 
     func updateBar() {
@@ -1345,14 +1426,24 @@ final class AppScreenViewController: UIViewController {
         backButton.isEnabled = webView.canGoBack
         backButton.alpha = webView.canGoBack ? 1 : 0.35
         let directHome = session.webHome && !session.popup
+        setCompactChrome(directHome)
+        closeButton.isHidden = directHome
+        hostLabel.isHidden = directHome
         homeButton.isHidden = !directHome
         reloadButton.isHidden = directHome
+        compactSpacer.isHidden = !directHome
+        let site = directHome ? trustedSiteLabel() : nil
+        menuButton.accessibilityValue = site
+        if menuSiteLabel != site {
+            menuSiteLabel = site
+            menuButton.menu = makeMenu()
+        }
     }
 
     func updateProgress() {
         guard isViewLoaded else { return }
         let webView = session.webView
-        progressView.isHidden = !webView.isLoading
+        progressView.isHidden = compactChrome || !webView.isLoading
         progressView.setProgress(Float(webView.estimatedProgress), animated: webView.isLoading)
     }
 

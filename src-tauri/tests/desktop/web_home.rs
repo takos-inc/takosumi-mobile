@@ -322,7 +322,7 @@ async fn add(shell: &WebView, origin: &str, name: &str) -> Result<()> {
             r#"
         const setup = document.querySelector('#connection-setup');
         const summary = setup?.querySelector('summary');
-        const expected = document.querySelectorAll('.web-connection').length ? '接続先を追加' : '別の接続先';
+        const expected = document.querySelectorAll('.web-connection').length ? 'ログイン先を追加' : '別のTakosumiでログイン';
         if (!setup || !summary || summary.textContent.trim() !== expected) throw Error('Expected connection setup disclosure');
         if (!setup.open) summary.click();
         if (!setup.open) throw Error('Connection setup did not open');

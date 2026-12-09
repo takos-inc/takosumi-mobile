@@ -6,6 +6,7 @@ import android.content.ActivityNotFoundException
 import android.content.ContentResolver
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
 import android.net.Uri
@@ -80,6 +81,8 @@ class AppScreenActivity : AppCompatActivity() {
     private lateinit var hostView: TextView
     private lateinit var backButton: TextView
     private lateinit var progress: ProgressBar
+    private var webHomeRoot: LinearLayout? = null
+    private var webHomeControls: LinearLayout? = null
 
     private val mediaConsent: AppScreenMediaConsent by lazy {
         AppScreenMediaConsent(
@@ -214,7 +217,12 @@ class AppScreenActivity : AppCompatActivity() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
         val root = buildLayout()
         setContentView(root)
-        WindowCompat.getInsetsController(window, root).isAppearanceLightStatusBars = false
+        val webHome = request.webHome && !request.popup
+        if (webHome) {
+            updateWebHomePalette(resources.configuration)
+        } else {
+            WindowCompat.getInsetsController(window, root).isAppearanceLightStatusBars = false
+        }
         onBackPressedDispatcher.addCallback(
             this,
             object : OnBackPressedCallback(true) {
@@ -250,6 +258,11 @@ class AppScreenActivity : AppCompatActivity() {
         if (evicted || (request.webHome && AppScreenProfileData.generation(this, request.profile) != profileGeneration)) {
             show(target = restorable(lastKnownUrl) ?: startUrl(), keepLivePage = false)
         }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (::request.isInitialized && request.webHome && !request.popup) updateWebHomePalette(newConfig)
     }
 
     override fun onResume() {
@@ -460,12 +473,22 @@ class AppScreenActivity : AppCompatActivity() {
 
     private fun goBackOrLeave() {
         val webView = entry?.webView
+        // native-observation-begin:system-back-prefix
+        val nativeSubject = entry
+        val nativeViewId = nativeBoundViewIdentity
+        nativeRecord(AppScreenObservation.Stage.BACK_ENTER, nativeSubject, nativeViewId)
+        // native-observation-end:system-back-prefix
+        val canGoBack = webView?.canGoBack()
         when {
-            webView != null && webView.canGoBack() -> webView.goBack()
+            canGoBack == true -> webView?.goBack()
             request.popup -> closeScreen()
             // Keep the page and its Recents entry, as a browser tab would.
             else -> moveTaskToBack(true)
         }
+        // native-observation-begin:system-back-suffix
+        nativeRecord(AppScreenObservation.Stage.BACK_RETURN, nativeSubject, nativeViewId,
+            backAction = AppScreenObservation.backReturned(canGoBack))
+        // native-observation-end:system-back-suffix
     }
 
     private fun refuseWhileClearing(): Boolean {
@@ -513,6 +536,7 @@ class AppScreenActivity : AppCompatActivity() {
     }
 
     private fun updateBar(url: String?) {
+        if (request.webHome && !request.popup) return
         val host = AppScreenPolicy.displayHost(url)
         val secure = url?.startsWith("https://", ignoreCase = true) == true
         hostView.text = if (secure) "🔒 $host" else host
@@ -544,6 +568,15 @@ class AppScreenActivity : AppCompatActivity() {
 
     private fun showMenu(anchor: View) {
         val menu = PopupMenu(this, anchor)
+        if (!request.popup && request.webHome) {
+            val page = entry?.let { current ->
+                current.webView.url?.takeIf {
+                    AppScreenPolicy.isInScreen(it, current.origins) && current.resumeState.canRequestMedia(it)
+                } ?: current.lastUrl.takeIf { AppScreenPolicy.isInScreen(it, current.origins) }
+            } ?: request.url
+            val site = AppScreenPolicy.displayHost(page)
+            menu.menu.add(0, MENU_SITE, 0, "表示中のサイト: $site").isEnabled = false
+        }
         if (!request.popup && request.webHome) menu.menu.add(0, MENU_RELOAD, 0, "再読み込み")
         menu.menu.add(0, MENU_SHARE, 1, "共有")
         menu.menu.add(0, MENU_BROWSER_VIEW, 1, "アプリ内ブラウザで開く")
@@ -883,7 +916,7 @@ class AppScreenActivity : AppCompatActivity() {
             // native-observation-begin:page_finish
             nativeRecord(AppScreenObservation.Stage.PAGE_FINISH, bound, nativeViewIdentity(view))
             // native-observation-end:page_finish
-            progress.visibility = View.GONE
+            progress.visibility = View.INVISIBLE
             if (url != null && !isAllowedCommittedUrl(url, bound.origins)) {
                 leavePage(view, url, offerOnly = false)
                 return
@@ -1037,7 +1070,7 @@ class AppScreenActivity : AppCompatActivity() {
         override fun onProgressChanged(view: WebView, newProgress: Int) {
             if (view !== entry?.webView) return
             progress.progress = newProgress
-            progress.visibility = if (newProgress in 1..99) View.VISIBLE else View.GONE
+            progress.visibility = if (newProgress in 1..99) View.VISIBLE else View.INVISIBLE
         }
 
         override fun onShowFileChooser(
@@ -1068,60 +1101,73 @@ class AppScreenActivity : AppCompatActivity() {
     }
 
     private fun buildLayout(): View {
+        val webHome = request.webHome && !request.popup
+        val dark = webHome && isWebHomeDark()
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(BAR_COLOR)
+            setBackgroundColor(if (dark || !webHome) BAR_COLOR else Color.WHITE)
         }
-        val bar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), 0, dp(4), 0)
-        }
-        bar.addView(barButton("✕", "閉じる") { closeScreen() })
-        hostView = TextView(this).apply {
-            setTextColor(FOREGROUND)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            typeface = Typeface.DEFAULT_BOLD
-            isSingleLine = true
-            // Long hosts keep their registrable end visible.
-            ellipsize = TextUtils.TruncateAt.START
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(6), 0, dp(6), 0)
-        }
-        bar.addView(hostView, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
-        backButton = barButton("‹", "戻る") {
-            // native-observation-begin:back-prefix
-            val nativeSubject = entry
-            val nativeViewId = nativeBoundViewIdentity
-            nativeRecord(AppScreenObservation.Stage.BACK_ENTER, nativeSubject, nativeViewId)
-            // native-observation-end:back-prefix
-            var nativeCanGoBack: Boolean? = null
-            entry?.webView?.takeIf {
-                it.canGoBack().also { value -> nativeCanGoBack = value }
-            }?.goBack()
-            // native-observation-begin:back-suffix
-            nativeRecord(AppScreenObservation.Stage.BACK_RETURN, nativeSubject, nativeViewId,
-                backAction = AppScreenObservation.backReturned(nativeCanGoBack))
-            // native-observation-end:back-suffix
-        }
-        bar.addView(backButton)
-        if (!request.popup && request.webHome) {
-            bar.addView(barButton("⌂", "Takosumiホーム") { goToWebHome() })
-        } else {
-            bar.addView(barButton("↻", "再読み込み") { entry?.webView?.reload() })
-        }
-        bar.addView(barButton("⋮", "メニュー") { showMenu(it) })
-        root.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
-
         progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
             isIndeterminate = false
-            visibility = View.GONE
+            visibility = View.INVISIBLE
         }
-        root.addView(progress, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(2)))
-
-        container = FrameLayout(this).apply { setBackgroundColor(Color.WHITE) }
-        root.addView(container, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        container = FrameLayout(this).apply { setBackgroundColor(if (dark) BAR_COLOR else Color.WHITE) }
+        if (webHome) {
+            webHomeRoot = root
+            root.addView(container, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+            // Reserve the strip below content so progress never covers a page or shifts its layout.
+            root.addView(progress, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(2)))
+            val controls = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.END or Gravity.CENTER_VERTICAL
+                setBackgroundColor(if (dark) WEB_HOME_CONTROLS_DARK else WEB_HOME_CONTROLS_LIGHT)
+                setPadding(dp(8), 0, dp(8), 0)
+            }
+            webHomeControls = controls
+            val controlColor = if (dark) WEB_HOME_FOREGROUND_DARK else WEB_HOME_FOREGROUND_LIGHT
+            controls.addView(barButton("⌂", "Takosumiホーム", controlColor) { goToWebHome() })
+            controls.addView(barButton("⋮", "メニュー", controlColor) { showMenu(it) })
+            root.addView(controls, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
+        } else {
+            val bar = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(4), 0, dp(4), 0)
+            }
+            bar.addView(barButton("✕", "閉じる") { closeScreen() })
+            hostView = TextView(this).apply {
+                setTextColor(FOREGROUND)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                typeface = Typeface.DEFAULT_BOLD
+                isSingleLine = true
+                ellipsize = TextUtils.TruncateAt.START
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(6), 0, dp(6), 0)
+            }
+            bar.addView(hostView, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+            backButton = barButton("‹", "戻る") {
+                // native-observation-begin:back-prefix
+                val nativeSubject = entry
+                val nativeViewId = nativeBoundViewIdentity
+                nativeRecord(AppScreenObservation.Stage.BACK_ENTER, nativeSubject, nativeViewId)
+                // native-observation-end:back-prefix
+                var nativeCanGoBack: Boolean? = null
+                entry?.webView?.takeIf {
+                    it.canGoBack().also { value -> nativeCanGoBack = value }
+                }?.goBack()
+                // native-observation-begin:back-suffix
+                nativeRecord(AppScreenObservation.Stage.BACK_RETURN, nativeSubject, nativeViewId,
+                    backAction = AppScreenObservation.backReturned(nativeCanGoBack))
+                // native-observation-end:back-suffix
+            }
+            bar.addView(backButton)
+            bar.addView(barButton("↻", "再読み込み") { entry?.webView?.reload() })
+            bar.addView(barButton("⋮", "メニュー") { showMenu(it) })
+            root.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
+            root.addView(progress, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(2)))
+            root.addView(container, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        }
 
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
             val bars = insets.getInsets(
@@ -1135,11 +1181,11 @@ class AppScreenActivity : AppCompatActivity() {
         return root
     }
 
-    private fun barButton(glyph: String, label: String, onClick: (View) -> Unit): TextView =
+    private fun barButton(glyph: String, label: String, color: Int = FOREGROUND, onClick: (View) -> Unit): TextView =
         TextView(this).apply {
             text = glyph
             contentDescription = label
-            setTextColor(FOREGROUND)
+            setTextColor(color)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
             gravity = Gravity.CENTER
             minWidth = dp(44)
@@ -1154,6 +1200,28 @@ class AppScreenActivity : AppCompatActivity() {
         }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    private fun isWebHomeDark(config: Configuration = resources.configuration): Boolean =
+        config.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+
+    private fun updateWebHomePalette(config: Configuration) {
+        val root = webHomeRoot ?: return
+        val controls = webHomeControls ?: return
+        val dark = isWebHomeDark(config)
+        root.setBackgroundColor(if (dark) BAR_COLOR else Color.WHITE)
+        container.setBackgroundColor(if (dark) BAR_COLOR else Color.WHITE)
+        controls.setBackgroundColor(if (dark) WEB_HOME_CONTROLS_DARK else WEB_HOME_CONTROLS_LIGHT)
+        val foreground = if (dark) WEB_HOME_FOREGROUND_DARK else WEB_HOME_FOREGROUND_LIGHT
+        for (index in 0 until controls.childCount) {
+            (controls.getChildAt(index) as? TextView)?.setTextColor(foreground)
+        }
+        window.statusBarColor = if (dark) BAR_COLOR else Color.WHITE
+        window.navigationBarColor = if (dark) WEB_HOME_CONTROLS_DARK else WEB_HOME_CONTROLS_LIGHT
+        WindowCompat.getInsetsController(window, root).apply {
+            isAppearanceLightStatusBars = !dark
+            isAppearanceLightNavigationBars = !dark
+        }
+    }
 
     private companion object {
         const val STATE_URL = "com.takosumi.appscreen.state.URL"
@@ -1173,8 +1241,13 @@ class AppScreenActivity : AppCompatActivity() {
         const val MENU_CLIENT = 7
         const val MENU_CHOOSE = 8
         const val MENU_RELOAD = 9
+        const val MENU_SITE = 10
         val BAR_COLOR = Color.parseColor("#151517")
         val FOREGROUND = Color.parseColor("#F5F5F6")
+        val WEB_HOME_CONTROLS_LIGHT = Color.parseColor("#F7F7F8")
+        val WEB_HOME_CONTROLS_DARK = Color.parseColor("#202124")
+        val WEB_HOME_FOREGROUND_LIGHT = Color.parseColor("#555B65")
+        val WEB_HOME_FOREGROUND_DARK = Color.parseColor("#D5D7DD")
     }
 }
 
