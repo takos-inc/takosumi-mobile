@@ -69,6 +69,21 @@ Privacy descriptions cover video/audio calls and the existing
 QR scan. Policy tests and SDK builds do not prove the native prompt, OS
 consent or capture on a device.
 
+### Android app shortcuts
+
+On an Android launcher that supports pinned shortcuts, an installed app's
+Takosumi page can offer “Add to Home screen”. Android asks the user to confirm
+each addition. The shortcut belongs to the original Web-home connection and
+opens the named screen in its WebView profile. Each launch asks Takosumi for the
+current screen with that profile's session. A missing app, missing screen or
+lost access leaves the user at the Takosumi launch page.
+
+The launcher uses the icon when the app page can provide a small PNG. Otherwise
+it uses a monogram. The shortcut contains the connection and app/screen
+identifiers. It does not store the deployed URL or a session credential.
+
+### Android site access
+
 On Android, an attached, resumed Web-home screen asks for explicit site consent
 for each camera/microphone request, then requests any missing Android runtime
 permissions. The prompt names the requesting origin and, for an iframe, the
