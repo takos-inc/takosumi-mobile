@@ -267,6 +267,15 @@ try {
   await navigateFixture(`${emptyUrl}&reopen`, 1);
   await check("document.querySelector('.web-recent').textContent.includes('前の画面へ戻る') && resetFixture.snapshot().opened.length === 0",
     "A fresh shell should offer the last profile without opening it over a pending navigation");
+  await screenshot("mobile-returning-sign-in", 390, 844, true);
+  await check(`(() => {
+    const resume = document.querySelector('.web-recent');
+    const button = resume.getBoundingClientRect();
+    const brand = document.querySelector('.web-heading h1').getBoundingClientRect();
+    return button.top > innerHeight * 0.65 && brand.bottom < button.top - 48 &&
+      getComputedStyle(resume).backgroundColor === 'rgb(200, 56, 49)' &&
+      document.querySelector('#connection-management-toggle').getBoundingClientRect().bottom <= innerHeight - 24;
+  })()`, "The saved-profile launcher should use the same welcome layout and foreground resuming the saved site");
   await evaluate("document.querySelector('.web-recent').click()");
   const reopened = (await evaluate("resetFixture.openRequests()"))[0];
   assert.equal(reopened.profile, official.saved[0].profile);

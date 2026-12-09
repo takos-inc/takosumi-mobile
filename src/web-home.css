@@ -7,6 +7,8 @@ body:has(.web-home) {
   --picker-line: #393c43;
   --picker-outline: #757982;
   --picker-focus: #ffaaa5;
+  --picker-action: #c83831;
+  --picker-action-hover: #b52f29;
   margin: 0;
   background: var(--picker-bg);
   color-scheme: light dark;
@@ -42,12 +44,12 @@ body:has(.web-home) {
 .web-home :is(button, input, summary):focus-visible { outline: 2px solid var(--picker-focus); outline-offset: 3px; }
 .web-heading { margin-bottom: 24px; text-align: center; }
 .web-mark { display: block; width: 48px; height: 48px; margin: auto; border-radius: 13px; object-fit: contain; }
-.web-sign-in {
+.web-landing {
   display: flex;
   flex-direction: column;
   max-width: 416px;
 }
-.web-sign-in .web-heading {
+.web-landing .web-heading {
   flex: 1 0 auto;
   display: grid;
   justify-items: center;
@@ -56,8 +58,8 @@ body:has(.web-home) {
   margin: 0;
   padding: 32px 0;
 }
-.web-sign-in .web-mark { width: 84px; height: 84px; border-radius: 22px; }
-.web-sign-in .web-heading h1 { margin: 0; font-size: 34px; }
+.web-landing .web-mark { width: 84px; height: 84px; border-radius: 22px; }
+.web-landing .web-heading h1 { margin: 0; font-size: 34px; }
 .web-home h1 { margin: 16px 0 8px; font-size: 32px; letter-spacing: -.04em; }
 .web-home h2 { font-size: 18px; margin: 0 0 12px; }
 .web-home h3 { font-size: 17px; margin: 0 0 16px; }
@@ -70,6 +72,15 @@ body:has(.web-home) {
 .web-connection strong { font-size: 18px; overflow-wrap: anywhere; }
 .web-connection span { color: var(--picker-muted); font-size: 14px; overflow-wrap: anywhere; }
 .web-connection small { color: var(--picker-focus); margin-top: 4px; }
+.web-landing .web-connections li:only-child > .web-connection {
+  color: white;
+  background: var(--picker-action);
+}
+.web-landing .web-connections li:only-child > .web-connection:hover {
+  background: var(--picker-action-hover);
+}
+.web-landing .web-connections li:only-child > .web-connection :is(span, small) { color: inherit; }
+.web-landing .web-connections li:only-child > .web-connection::after { border-color: currentColor; }
 .web-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .web-settings { margin: 0 16px; color: var(--picker-muted); font-size: 14px; }
 .web-home summary { min-height: 44px; padding: 12px 4px; }
@@ -84,14 +95,15 @@ body:has(.web-home) {
 .web-setup { margin-top: 12px; }
 .web-setup > summary { color: var(--picker-muted); font-weight: 600; }
 .web-home .web-manage { min-height: 44px; padding: 8px 4px; border: 0; background: transparent; color: var(--picker-muted); font-size: 14px; }
-.web-sign-in .web-setup { margin-top: 8px; }
-.web-sign-in .web-setup > summary {
+.web-landing .web-setup { margin-top: 8px; }
+.web-landing .web-manage { width: 100%; }
+.web-landing .web-setup > summary {
   display: grid;
   place-items: center;
   list-style: none;
   text-align: center;
 }
-.web-sign-in .web-setup > summary::-webkit-details-marker { display: none; }
+.web-landing .web-setup > summary::-webkit-details-marker { display: none; }
 .web-sign-in:has(.web-setup[open]) .web-heading,
 .web-sign-in .web-entry:has(.web-setup[open]) > .web-primary,
 .web-sign-in .web-setup[open] > summary { display: none; }
@@ -125,7 +137,7 @@ body:has(.web-home) {
 .web-home label { display: block; margin-bottom: 8px; font-size: 14px; }
 .web-home label span { color: var(--picker-muted); }
 .web-home input { width: 100%; min-height: 48px; margin: 0 0 16px; padding: 12px; border: 1px solid var(--picker-outline); border-radius: 8px; background: var(--picker-surface); color: inherit; }
-.web-primary { width: 100%; min-height: 50px; padding: 12px; border-radius: 12px; border: 0; background: #c83831; color: white; font-weight: 600; }
+.web-primary { width: 100%; min-height: 50px; padding: 12px; border-radius: 12px; border: 0; background: var(--picker-action); color: white; font-weight: 600; }
 .web-secondary { border: 1px solid var(--picker-outline); background: var(--picker-control); color: inherit; }
 .web-error { color: var(--picker-focus); line-height: 1.7; border-left: 3px solid #f5483d; padding-left: 16px; overflow-wrap: anywhere; }
 .web-legacy { margin-top: 20px; color: var(--picker-muted); font-size: 13px; }
@@ -135,7 +147,7 @@ body:has(.web-home) {
 .legacy-navigation { padding: max(12px, env(safe-area-inset-top)) 24px 12px; background: #0a0a0b; color: #f5f5f6; font: 14px/1.5 system-ui, sans-serif; }
 .legacy-navigation:not([hidden]) + #root .app-shell { padding-top: 24px; }
 @media (max-height: 480px) {
-  .web-sign-in .web-heading { padding-block: 16px; gap: 12px; }
-  .web-sign-in .web-mark { width: 56px; height: 56px; border-radius: 14px; }
-  .web-sign-in .web-heading h1 { font-size: 28px; }
+  .web-landing .web-heading { padding-block: 16px; gap: 12px; }
+  .web-landing .web-mark { width: 56px; height: 56px; border-radius: 14px; }
+  .web-landing .web-heading h1 { font-size: 28px; }
 }

@@ -236,7 +236,10 @@ export function WebHome(props: {
   }
 
   return (
-    <main class="web-home" classList={{ "web-sign-in": firstSignIn() }}>
+    <main class="web-home" classList={{
+      "web-landing": connectionsLoaded,
+      "web-sign-in": firstSignIn(),
+    }}>
       <header class="web-heading">
         <img class="web-mark" src="/brand/takosumi.png" width="64" height="64" alt="" />
         <h1>Takosumi</h1>
