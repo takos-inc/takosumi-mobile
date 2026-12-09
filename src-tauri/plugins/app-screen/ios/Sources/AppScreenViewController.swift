@@ -335,6 +335,9 @@ final class AppScreenNavigator: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// a navigation that has not committed yet (no spoofing by slow loads).
     private(set) var committedURL: URL?
     private(set) var needsReload = false
+    /// A failed load may leave the same URL visible as an error page.
+    private(set) var lastFinishedURL: URL?
+    private var mainFrameResponseFailed = false
     private let resumeState = AppScreenResumeState()
 #if DEBUG
     private let witnessView = AppScreenNavigationWitness.nextView()
@@ -375,6 +378,7 @@ final class AppScreenNavigator: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func invalidate(_ webView: WKWebView) {
         cancelDownloads()
+        lastFinishedURL = nil
         observations.removeAll()
         webView.navigationDelegate = nil
         webView.uiDelegate = nil
@@ -612,6 +616,11 @@ final class AppScreenNavigator: NSObject, WKNavigationDelegate, WKUIDelegate {
         decidePolicyFor navigationResponse: WKNavigationResponse,
         decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void
     ) {
+        if navigationResponse.isForMainFrame,
+           let response = navigationResponse.response as? HTTPURLResponse,
+           response.statusCode >= 400 {
+            mainFrameResponseFailed = true
+        }
 #if DEBUG
         let responseWitness = witnessPolicy(.responsePolicyEntered, url: navigationResponse.response.url,
             mainFrame: navigationResponse.isForMainFrame, webView: webView)
@@ -671,6 +680,8 @@ final class AppScreenNavigator: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        lastFinishedURL = nil
+        mainFrameResponseFailed = false
 #if DEBUG
         witnessCallback(.provisional, webView, navigation)
 #endif
@@ -696,9 +707,13 @@ final class AppScreenNavigator: NSObject, WKNavigationDelegate, WKUIDelegate {
             resumeState.finish(navigationID(navigation), success: true, url: webView.url?.absoluteString)
         }
         refreshCommitted(webView)
+        let finishedCurrentPage = !mainFrameResponseFailed && !webView.isLoading && committedURL == webView.url
+        lastFinishedURL = finishedCurrentPage ? webView.url : nil
     }
 
     private func failedNavigation(_ webView: WKWebView, navigation: WKNavigation?, error: Error) {
+        lastFinishedURL = nil
+        mainFrameResponseFailed = true
         guard let navigation = navigation else { return }
         let info = (error as NSError).userInfo
         let failedURL = (info[NSURLErrorFailingURLErrorKey] as? URL)?.absoluteString
@@ -723,6 +738,7 @@ final class AppScreenNavigator: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        lastFinishedURL = nil
 #if DEBUG
         witnessContentTerminated(webView)
 #endif
@@ -1100,6 +1116,7 @@ final class AppScreenViewController: UIViewController {
     private let bar = UIStackView()
     private let hostLabel = UILabel()
     private let backButton = UIButton(type: .system)
+    private let homeButton = UIButton(type: .system)
     private let reloadButton = UIButton(type: .system)
     private let menuButton = UIButton(type: .system)
     private let closeButton = UIButton(type: .system)
@@ -1217,12 +1234,15 @@ final class AppScreenViewController: UIViewController {
         hostLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         configure(backButton, symbol: "chevron.left", label: "戻る")
         backButton.addTarget(self, action: #selector(backTapped), for: .touchUpInside)
+        configure(homeButton, symbol: "house.fill", label: "Takosumiホーム")
+        homeButton.accessibilityHint = "現在の接続先のホームを開く"
+        homeButton.addTarget(self, action: #selector(homeTapped), for: .touchUpInside)
         configure(reloadButton, symbol: "arrow.clockwise", label: "再読み込み")
         reloadButton.addTarget(self, action: #selector(reloadTapped), for: .touchUpInside)
         configure(menuButton, symbol: "ellipsis.circle", label: "メニュー")
         menuButton.showsMenuAsPrimaryAction = true
 
-        for item in [closeButton, hostLabel, backButton, reloadButton, menuButton] as [UIView] {
+        for item in [closeButton, backButton, homeButton, hostLabel, reloadButton, menuButton] as [UIView] {
             bar.addArrangedSubview(item)
         }
 
@@ -1269,15 +1289,20 @@ final class AppScreenViewController: UIViewController {
             UIAction(title: "共有", image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in
                 self?.share()
             },
-            UIAction(title: "ブラウザの画面で開く", image: UIImage(systemName: "rectangle.portrait.on.rectangle.portrait")) { [weak self] _ in
+            UIAction(title: "アプリ内ブラウザで開く", image: UIImage(systemName: "rectangle.portrait.on.rectangle.portrait")) { [weak self] _ in
                 guard let self = self, let url = self.shareableURL() ?? self.session.launchURL else { return }
                 self.presentBrowserView(url)
             },
-            UIAction(title: "Safariで開く", image: UIImage(systemName: "safari")) { [weak self] _ in
+            UIAction(title: "外部ブラウザで開く", image: UIImage(systemName: "safari")) { [weak self] _ in
                 guard let url = self?.shareableURL() else { return }
                 self?.openExternally(url)
             },
         ]
+        if !session.popup && session.webHome {
+            actions.append(UIAction(title: "再読み込み", image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in
+                self?.session.webView.reload()
+            })
+        }
         if !session.popup, let client = session.client {
             let title = client.verified ? "\(client.name)で開く" : "\(client.name)で開く…"
             actions.append(
@@ -1296,18 +1321,16 @@ final class AppScreenViewController: UIViewController {
                 })
         }
         if !session.popup && session.webHome {
-            actions.insert(UIAction(title: "アプリホームへ", image: UIImage(systemName: "square.grid.2x2")) { [weak self] _ in
-                guard let self = self, let url = self.session.launchURL else { return }
-                self.session.webView.load(URLRequest(url: url))
-            }, at: 0)
             actions.append(UIAction(title: "接続先を切り替える", image: UIImage(systemName: "arrow.triangle.swap")) { [weak self] _ in
                 self?.switchApps()
             })
         }
-        actions.append(
-            UIAction(title: "閉じる", image: UIImage(systemName: "xmark"), attributes: .destructive) { [weak self] _ in
-                self?.closeScreen()
-            })
+        if session.popup || !session.webHome {
+            actions.append(
+                UIAction(title: "閉じる", image: UIImage(systemName: "xmark"), attributes: .destructive) { [weak self] _ in
+                    self?.closeScreen()
+                })
+        }
         return UIMenu(title: "", children: actions)
     }
 
@@ -1321,6 +1344,9 @@ final class AppScreenViewController: UIViewController {
         hostLabel.accessibilityLabel = "表示中のサイト \(host)"
         backButton.isEnabled = webView.canGoBack
         backButton.alpha = webView.canGoBack ? 1 : 0.35
+        let directHome = session.webHome && !session.popup
+        homeButton.isHidden = !directHome
+        reloadButton.isHidden = directHome
     }
 
     func updateProgress() {
@@ -1334,6 +1360,17 @@ final class AppScreenViewController: UIViewController {
 
     @objc private func backTapped() {
         if session.webView.canGoBack { session.webView.goBack() }
+    }
+
+    @objc private func homeTapped() {
+        guard session.webHome, !session.popup, let root = session.launchURL,
+              AppScreenPolicy.isWebHomeURL(root.absoluteString) else { return }
+        let webView = session.webView
+        if session.navigator.lastFinishedURL == root && !webView.isLoading &&
+           !session.navigator.needsReload && session.navigator.committedURL == root && webView.url == root {
+            return
+        }
+        webView.load(URLRequest(url: root))
     }
 
     @objc private func reloadTapped() { session.webView.reload() }

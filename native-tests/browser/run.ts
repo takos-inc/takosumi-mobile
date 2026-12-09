@@ -70,6 +70,11 @@ async function click(row: string, label: string) {
     button.click();
   })()`);
 }
+async function showSettings(name: string) {
+  await evaluate(`[...document.querySelectorAll('.web-settings > summary')]
+    .find(summary => summary.getAttribute('aria-label') === ${JSON.stringify(`${name}の設定`)})
+    .click()`);
+}
 async function screenshot(name: string, width: number, height: number, mobile: boolean) {
   await command("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile });
   await evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
@@ -133,13 +138,15 @@ try {
       await delay(25); // Component readiness only.
     }
   }
-  const officialButton = "[...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'app.takosumi.com を開く')";
+  const officialButton = "[...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'Takosumiを使う')";
   await navigateFixture(fixtureUrl, 3);
   await check(`!(${officialButton})`, "Returning profiles were replaced by the first-run choice");
   const initial = await evaluate("resetFixture.snapshot().saved");
   await check("[...document.querySelectorAll('button')].filter(b => b.textContent.trim() === '保存データを消去…').length === 2", "Shared legacy store was offered clear");
+  await check("[...document.querySelectorAll('.web-settings')].every(section => !section.open)", "Management actions are exposed by default");
   await check("typeof window.__TAURI_INTERNALS__ === 'undefined'", "Fixture unexpectedly received native IPC");
 
+  await showSettings("Work");
   await click("Work", "保存データを消去…");
   await check("document.querySelector('.web-clear')?.getAttribute('aria-label') === 'Workの保存データ消去の確認'", "Wrong confirmation target");
   await check("[...document.querySelectorAll('form input,form button,.web-connection,.web-remove')].every(e => e.disabled)", "Other operations remain enabled during confirmation");
@@ -166,6 +173,7 @@ try {
   await check("!document.querySelector('.web-connection small').textContent.includes('前の画面')", "Cleared connection still offers old page");
   assert.deepEqual(await evaluate("resetFixture.snapshot().saved"), initial, "Clear removed connection settings");
 
+  await showSettings("Personal");
   await click("Personal", "保存データを消去…");
   await click("Personal", "保存データを消去");
   await evaluate("resetFixture.fail('Synthetic native refusal')");
@@ -214,11 +222,12 @@ try {
   await check(`!${permissionPanel}`, "A late snapshot revived a retired permission surface");
   await check("resetFixture.permissions.snapshot().unlistened === 3", "Permission registrations were not released exactly once");
 
-  const emptyUrl = `${fixtureUrl}?empty`;
+  const emptyUrl = `${fixtureUrl}?empty=official`;
   await navigateFixture(emptyUrl, 0);
-  await check(`(${officialButton}) && document.querySelector('#connection-url').value === '' && resetFixture.snapshot().opened.length === 0 && resetFixture.snapshot().saved === null`,
-    "First run should offer the official site without saving or opening it");
+  await check(`(${officialButton}) && !document.querySelector('#connection-setup').open && resetFixture.snapshot().opened.length === 0 && resetFixture.snapshot().saved === null`,
+    "First run should offer the official site without exposing the custom form or opening a site");
   await screenshot("mobile-first-connection", 390, 844, true);
+  await screenshot("small-first-connection", 320, 640, true);
   await evaluate(`(() => { const button = ${officialButton}; button.click(); button.click(); })()`);
   const official = await evaluate("resetFixture.snapshot()");
   assert.equal(official.saved.length, 1, "One selection must create one profile");
@@ -226,10 +235,21 @@ try {
   assert.match(official.saved[0].profile, /^[0-9a-f-]{36}$/);
   assert.equal(official.saved[0].origin, "https://app.takosumi.com");
   assert.equal((await evaluate("resetFixture.openRequests()"))[0].url, "https://app.takosumi.com/");
+  await navigateFixture(`${emptyUrl}&reopen`, 1);
+  await check("document.querySelector('.web-recent').textContent.includes('前の画面へ戻る') && resetFixture.snapshot().opened.length === 0",
+    "A fresh shell should offer the last profile without opening it over a pending navigation");
+  await evaluate("document.querySelector('.web-recent').click()");
+  const reopened = (await evaluate("resetFixture.openRequests()"))[0];
+  assert.equal(reopened.profile, official.saved[0].profile);
+  assert.equal(reopened.url, "https://app.takosumi.com/");
+  assert.equal(reopened.resume, true);
+  await showSettings("Takosumi");
   await click("Takosumi", "接続先から外す");
   await check(`Boolean(${officialButton})`, "The first-run option did not return after removing the only connection");
 
-  await navigateFixture(`${emptyUrl}&custom`, 0);
+  await navigateFixture(`${fixtureUrl}?empty=custom`, 0);
+  await evaluate("document.querySelector('#connection-setup > summary').click()");
+  await check("document.querySelector('#connection-setup').open", "The custom connection form did not open");
   await evaluate(`(() => {
     const field = document.querySelector('#connection-url');
     field.value = 'https://self-hosted.example';
@@ -242,13 +262,14 @@ try {
   assert.equal(custom.saved[0].origin, "https://self-hosted.example");
   assert.notEqual(custom.saved[0].profile, official.saved[0].profile);
   assert.equal((await evaluate("resetFixture.openRequests()"))[0].url, "https://self-hosted.example/");
+  await check("!document.querySelector('#connection-setup').open", "Setup stayed expanded after saving");
   assert.equal(errors.length, 0, JSON.stringify(errors));
   assert.deepEqual(await sourceHashes(), before, "Fixture or shared source changed during the run");
   finalReceipt = { result: "pass", component: "shared WebHome + connection, clear and permission adapters",
     native: "synthetic, no engine deletion or native permission", node: process.version, browser: version, sourceHashes: before,
     cases: ["shared clear hidden", "confirmation lock", "cancel", "pending", "false receipt", "completed receipt", "native refusal", "preference removal",
       "permission initial snapshot ordering", "permission answer ordering", "permission failure and explicit retry", "retired permission callbacks and snapshots",
-      "official first connection", "custom first connection"], final };
+      "official first connection", "reuse last saved profile after remount", "custom first connection"], final };
  } catch (error) {
   testError = error;
   startupObservation.failure(error);

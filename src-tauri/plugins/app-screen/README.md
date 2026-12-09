@@ -143,9 +143,10 @@ shell's own webview and sits under a thin native bar:
 
 - the current host, always visible (there is no address field, so a page
   cannot pretend to be another site);
-- back, reload and close;
-- a menu with share, ブラウザの画面で開く (the browser view), open in the
-  browser, 「{name}で開く」 when the app declares a native app, 開き方を変える,
+- back, reload and close. In a connected site's main Web view, the toolbar
+  puts Takosumiホーム next to Back and provides Reload in the menu;
+- a menu with share, アプリ内ブラウザで開く (the browser view), 外部ブラウザで開く,
+  「{name}で開く」 when the app declares a native app, 開き方を変える,
   switch apps and, on Android, add to the home screen.
 
 It also hands a screen to its declared native app (`open_client`) and opens
@@ -285,9 +286,8 @@ bugs the plugin can close.
   verifier and state the sign-in screen keeps) nor its state cookie, so that
   flow ends in a sign-in error there. Sign in with email or a passkey inside
   the app screen, or open the app in the browser view and sign in there.
-- **iOS cannot force Safari.** 「Safariで開く」 / 「ブラウザで開く」 on iOS opens
-  the URL with the system, and an app that claims it as a universal link
-  takes it.
+- **External browser on iOS.** 「外部ブラウザで開く」 hands the URL to the system.
+  If an app claims it as a universal link, that app takes it.
 
 ## Profile and lifetime
 

@@ -320,6 +320,12 @@ async fn add(shell: &WebView, origin: &str, name: &str) -> Result<()> {
         shell,
         &format!(
             r#"
+        const setup = document.querySelector('#connection-setup');
+        const summary = setup?.querySelector('summary');
+        const expected = document.querySelectorAll('.web-connection').length ? '接続先を追加' : '別の接続先';
+        if (!setup || !summary || summary.textContent.trim() !== expected) throw Error('Expected connection setup disclosure');
+        if (!setup.open) summary.click();
+        if (!setup.open) throw Error('Connection setup did not open');
         const url = document.querySelector('#connection-url');
         url.value = {}; url.dispatchEvent(new Event('input', {{ bubbles:true }}));
         const name = document.querySelector('#connection-name');
@@ -357,7 +363,7 @@ async fn clear_work_profile(
     menu(work, "接続先を切り替える").await?;
     focused(main).await?;
     ready(shell, "(() => { const b=[...document.querySelectorAll('.web-connections li')].find(row => row.querySelector('strong')?.textContent === 'Work')?.querySelectorAll('button'); return b?.length === 3 && !b[2].disabled; })()").await?;
-    action(shell, "[...document.querySelectorAll('.web-connections li')].find(row => row.querySelector('strong')?.textContent === 'Work').querySelectorAll('button')[2].click();").await?;
+    action(shell, "(() => { const row=[...document.querySelectorAll('.web-connections li')].find(row => row.querySelector('.web-connection strong')?.textContent === 'Work'); const settings=row?.querySelector('details.web-settings'); const summary=settings?.querySelector('summary'); if (!settings || summary?.getAttribute('aria-label') !== 'Workの設定') throw Error('Expected Work settings disclosure'); if (!settings.open) summary.click(); if (!settings.open) throw Error('Work settings did not open'); const clear=[...settings.querySelectorAll('button')].find(button => button.textContent.trim() === '保存データを消去…' && !button.disabled); if (!clear) throw Error('Enabled clear command required'); clear.click(); })()").await?;
     ready(shell, "document.querySelector('.web-clear')").await?;
     assert_js(
         shell,
@@ -700,10 +706,17 @@ async fn flow(app: &AppHandle) -> Result<()> {
         close_profiles(app, &[work]).await?;
         return Ok(());
     }
+    assert_js(
+        &content,
+        "(() => { const input=document.querySelector('textarea'); if (!input) return false; input.value='unsaved warm draft'; document.documentElement.dataset.fixtureWarmMarker='same-live-document'; return true; })()",
+        "editor has unsaved input before switching",
+    )
+    .await?;
     menu(&work, "接続先を切り替える").await?;
     focused(&main).await?;
     let mut before: Vec<_> = app.windows().into_keys().collect();
     before.sort();
+    let warm_return_started = Instant::now();
     click_connection(&shell, "Work").await?;
     focused(&work).await?;
     ready(
@@ -726,8 +739,15 @@ async fn flow(app: &AppHandle) -> Result<()> {
     }
     assert_js(
         &content,
-        "document.querySelector('textarea')?.value === 'work draft'",
-        "return to existing connection keeps current app",
+        "document.documentElement.dataset.fixtureWarmMarker === 'same-live-document' && document.querySelector('textarea')?.value === 'unsaved warm draft' && localStorage.getItem('draft') === 'work draft'",
+        "live warm return preserves unsaved DOM state without changing the durable draft",
+    )
+    .await?;
+    println!("FIXTURE_WARM_RETURN_MS {}", warm_return_started.elapsed().as_millis());
+    assert_js(
+        &content,
+        "(() => { const input=document.querySelector('textarea'); input.value='work draft'; return localStorage.getItem('draft') === input.value; })()",
+        "restore fixture input without changing the durable draft",
     )
     .await?;
     menu(&work, "アプリホームへ").await?;

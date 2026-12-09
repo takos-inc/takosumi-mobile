@@ -12,8 +12,15 @@ const initial: WebConnection[] = [
   { name: "Personal", origin: "https://sumi.example", profile: "22222222-2222-4222-8222-222222222222" },
   { name: "Legacy", origin: "https://legacy.example", profile: "shared" },
 ];
-const emptyConnections = new URLSearchParams(location.search).has("empty");
-const preferences = new Map(emptyConnections ? [] : [[CONNECTIONS_KEY, JSON.stringify(initial)]]);
+const storageScope = new URLSearchParams(location.search).get("empty");
+const preferences = new Map([[CONNECTIONS_KEY, JSON.stringify(initial)]]);
+const storage = {
+  getItem: (key: string) => storageScope === null ? preferences.get(key) ?? null : sessionStorage.getItem(`${storageScope}:${key}`),
+  setItem: (key: string, value: string) => {
+    if (storageScope === null) preferences.set(key, value);
+    else sessionStorage.setItem(`${storageScope}:${key}`, value);
+  },
+};
 const opened: WebConnection[] = [];
 const clears: { command: string; args: unknown }[] = [];
 let pending: { resolve: (value: unknown) => void; reject: (reason: unknown) => void } | undefined;
@@ -24,7 +31,7 @@ let permissionAnswer: { resolve: (list: readonly PendingPermission[]) => void; r
 const answers: { prompt: PendingPermission; decision: PermissionAnswer }[] = [];
 let unlistened = 0;
 const fixture = {
-  snapshot: () => ({ opened, clears, saved: JSON.parse(preferences.get(CONNECTIONS_KEY) ?? "null") }),
+  snapshot: () => ({ opened, clears, saved: JSON.parse(storage.getItem(CONNECTIONS_KEY) ?? "null") }),
   openRequests: () => opened.map(webHomeRequest),
   finish(value: unknown) {
     const operation = pending;
@@ -81,7 +88,7 @@ declare global { interface Window { resetFixture: typeof fixture } }
 window.resetFixture = fixture;
 render(() => <WebHome
   permissionPrompts={permissionPrompts()}
-  storage={{ getItem: (key) => preferences.get(key) ?? null, setItem: (key, value) => { preferences.set(key, value); } }}
+  storage={storage}
   open={async (connection) => { opened.push(connection); }}
   clearData={(connection) => clearWebProfileData(connection, <T,>(command: string, args?: Record<string, unknown>) => {
     if (pending) return Promise.reject(new Error("Duplicate fixture operation"));

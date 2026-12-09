@@ -15,7 +15,7 @@ final class WebHomeUITests: XCTestCase {
         XCTAssertTrue(origin.hasPrefix("https://127.0.0.1:"))
         app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         launchApp("initial")
-        XCTAssertTrue(app.buttons["保存して開く"].waitForExistence(timeout: 20), "The whole App did not render WebHome")
+        _ = disclosure("別の接続先", timeout: 20)
     }
 
     private func launchApp(_ stage: String) {
@@ -61,7 +61,26 @@ final class WebHomeUITests: XCTestCase {
                        "The connection field did not receive the requested input")
     }
 
-    private func addConnection(_ name: String) {
+    /// WebKit can expose HTML <summary> as either a button or a disclosure
+    /// triangle. Require one control with the exact accessible label.
+    private func disclosure(_ label: String, timeout: TimeInterval = 10) -> XCUIElement {
+        let exact = NSPredicate(format: "label == %@", label)
+        let buttons = app.webViews.buttons.matching(exact)
+        let triangles = app.webViews.disclosureTriangles.matching(exact)
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            buttons.firstMatch.exists || triangles.firstMatch.exists
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: timeout), .completed,
+                       "Missing WebHome disclosure: \(label)")
+        let buttonCount = buttons.count
+        let triangleCount = triangles.count
+        XCTAssertEqual(buttonCount + triangleCount, 1, "Ambiguous WebHome disclosure: \(label)")
+        return buttonCount == 1 ? buttons.firstMatch : triangles.firstMatch
+    }
+
+    private func addConnection(_ name: String, savedConnections: Bool = false) {
+        let summary = disclosure(savedConnections ? "接続先を追加" : "別の接続先")
+        summary.tap()
         let nameInput = app.webViews.textFields.matching(NSPredicate(format: "placeholderValue == %@", "自分のTakosumi")).firstMatch
         let urlInput = app.webViews.textFields.matching(NSPredicate(format: "placeholderValue == %@", "https://takosumi.example.com")).firstMatch
         XCTAssertTrue(nameInput.waitForExistence(timeout: 10))
@@ -92,7 +111,13 @@ final class WebHomeUITests: XCTestCase {
 
     private func picker() {
         menu("接続先を切り替える")
-        XCTAssertTrue(app.buttons["保存して開く"].waitForExistence(timeout: 10))
+        XCTAssertTrue(connection("Work").waitForExistence(timeout: 10))
+    }
+
+    private func home() {
+        let button = app.buttons["Takosumiホーム"].firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 10), "The native WebHome toolbar has no direct Home action")
+        button.tap()
     }
 
     private func reopen(_ name: String) {
@@ -149,7 +174,10 @@ final class WebHomeUITests: XCTestCase {
         app.buttons["戻る"].tap()
         expect("Notes editor")
         expectDraft("work-draft")
-        menu("アプリホームへ")
+        home()
+        try expectHost(origin)
+        expect("Fixture home Work")
+        home()
         expect("Fixture home Work")
         app.buttons["戻る"].tap()
         expectDraft("work-draft")
@@ -165,7 +193,7 @@ final class WebHomeUITests: XCTestCase {
         XCTAssertEqual(liveDocument(), workDocument, "Foreground resume replaced its live page")
 
         picker()
-        addConnection("Personal")
+        addConnection("Personal", savedConnections: true)
         link("Sign in Personal")
         expect("Fixture home Personal")
         link("📝 Notes")
@@ -174,7 +202,7 @@ final class WebHomeUITests: XCTestCase {
         picker()
         reopen("Work")
         expectDraft("work-draft")
-        menu("アプリホームへ")
+        home()
         expect("Fixture home Work")
         app.buttons["戻る"].tap()
         expectDraft("work-draft")
@@ -193,21 +221,23 @@ final class WebHomeUITests: XCTestCase {
         expectDraft("work-draft")
         try expectHost(editor)
         XCTAssertNotEqual(liveDocument(), beforeCold, "Cold launch reused the terminated document")
-        menu("アプリホームへ")
+        home()
         expect("Fixture home Work")
         picker()
         reopen("Personal")
         expectDraft("personal-draft")
-        menu("アプリホームへ")
+        home()
         expect("Fixture home Personal")
         app.buttons["閉じる"].tap()
         XCTAssertTrue(connection("Work").waitForExistence(timeout: 10))
         reopen("Work")
         app.buttons["閉じる"].tap()
-        XCTAssertTrue(app.buttons["保存して開く"].waitForExistence(timeout: 10))
+        XCTAssertTrue(connection("Work").waitForExistence(timeout: 10))
 
         // Both native screens are closed. The actual shared confirmation must
         // name Work before any deletion is authorized, preserving Personal.
+        let settings = disclosure("Workの設定")
+        settings.tap()
         let clear = app.buttons["保存データを消去…"].firstMatch
         XCTAssertTrue(clear.waitForExistence(timeout: 15))
         clear.tap()
@@ -230,7 +260,7 @@ final class WebHomeUITests: XCTestCase {
         link("📝 Notes")
         expectDraft("personal-draft")
         app.buttons["閉じる"].tap()
-        XCTAssertTrue(app.buttons["保存して開く"].waitForExistence(timeout: 10))
+        XCTAssertTrue(connection("Work").waitForExistence(timeout: 10))
     }
 
     private enum ResumeStateEndpoint: String {

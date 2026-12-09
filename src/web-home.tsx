@@ -12,6 +12,7 @@ import {
 } from "./web-permissions.ts";
 
 const OFFICIAL_TAKOSUMI_ORIGIN = "https://app.takosumi.com";
+const LAST_OPENED_CONNECTION_KEY = "takosumi.last-opened-connection.v1";
 
 export function WebHome(props: {
   readonly open: (connection: WebConnection) => Promise<void>;
@@ -38,6 +39,7 @@ export function WebHome(props: {
   const [recovery, setRecovery] = createSignal<{ connection: WebConnection; ticket: BrowserRecoveryRequired }>();
   const [pendingPermissions, setPendingPermissions] = createSignal<readonly PendingPermission[]>([]);
   const [answering, setAnswering] = createSignal<string>();
+  let setupDetails: HTMLDetailsElement | undefined;
   let permissionRevision = 0;
   createEffect(() => {
     const prompts = props.permissionPrompts;
@@ -86,6 +88,21 @@ export function WebHome(props: {
     setError("接続先の保存内容を読み込めませんでした。");
     observe("connections_failed");
   }
+  if (connectionsLoaded) {
+    try {
+      const previous = props.storage?.getItem(LAST_OPENED_CONNECTION_KEY);
+      if (connections().some((connection) => connectionKey(connection) === previous)) {
+        setLastOpened(previous ?? undefined);
+      }
+    } catch { /* The connection list can still be used. */ }
+  }
+
+  function rememberLastOpened(key?: string) {
+    setLastOpened(key);
+    try {
+      props.storage?.setItem(LAST_OPENED_CONNECTION_KEY, key ?? "");
+    } catch { /* The connection was already opened. */ }
+  }
 
   function save(next: readonly WebConnection[]): boolean {
     try {
@@ -107,7 +124,7 @@ export function WebHome(props: {
     setOpening(connectionKey(connection));
     try {
       await props.open(connection);
-      setLastOpened(connectionKey(connection));
+      rememberLastOpened(connectionKey(connection));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "接続先を開けませんでした。");
       if (cause instanceof BrowserRecoveryRequired &&
@@ -130,7 +147,7 @@ export function WebHome(props: {
     setOpening(connectionKey(candidate.connection));
     try {
       await action(candidate.connection, candidate.ticket);
-      setLastOpened(connectionKey(candidate.connection));
+      rememberLastOpened(connectionKey(candidate.connection));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "ブラウザを開き直せませんでした。");
     } finally {
@@ -149,6 +166,7 @@ export function WebHome(props: {
       if (save([...next, connection])) {
         setUrl("");
         setName("");
+        if (setupDetails) setupDetails.open = false;
         void open(connection);
       }
     } catch (cause) {
@@ -166,7 +184,7 @@ export function WebHome(props: {
     setRecovery(undefined);
     try {
       await clear(target);
-      if (lastOpened() === connectionKey(target)) setLastOpened(undefined);
+      if (lastOpened() === connectionKey(target)) rememberLastOpened();
       setClearCandidate(undefined);
       setStatus(`${target.name}のサイトデータを消去しました。`);
     } catch (cause) {
@@ -210,33 +228,43 @@ export function WebHome(props: {
       <header class="web-heading">
         <img class="web-mark" src="/brand/takosumi.png" width="44" height="44" alt="" />
         <h1>Takosumi</h1>
-        <p>いつものアプリへ。</p>
       </header>
-      <section aria-labelledby="connections-heading">
-        <h2 id="connections-heading">接続先</h2>
-        <p class="web-description">Takosumiにログインして、ホームからアプリを開きます。</p>
+      <section aria-label="接続先">
         <Show when={connections().length}>
+          <h2>接続先</h2>
           <ul class="web-connections">
             <For each={connections()}>{(connection) => (
               <li>
                 <button class="web-connection" type="button" disabled={locked()}
+                  classList={{ "web-recent": lastOpened() === connectionKey(connection) }}
                   onClick={() => void open(connection)}>
                   <strong>{connection.name}</strong>
                   <span>{connection.origin}</span>
                   <small>{opening() === connectionKey(connection) ? "開いています…" :
-                    lastOpened() === connectionKey(connection) ? "前の画面へ戻る →" : "開く →"}</small>
+                    lastOpened() === connectionKey(connection) ? "前の画面へ戻る" : "開く"}</small>
                 </button>
-                <button class="web-remove" type="button" disabled={locked()}
-                  aria-label={`${connection.name}を接続先から外す`}
-                  onClick={() => { setError(""); setRecovery(undefined); save(connections().filter((item) => connectionKey(item) !== connectionKey(connection))); }}>
-                  接続先から外す
-                </button>
-                <Show when={props.clearData && connection.profile !== "shared"}>
+                <details class="web-settings">
+                  <summary aria-label={`${connection.name}の設定`}>設定</summary>
                   <button class="web-remove" type="button" disabled={locked()}
-                    onClick={() => { setError(""); setStatus(""); setRecovery(undefined); setClearCandidate(connection); }}>
-                    保存データを消去…
+                    aria-label={`${connection.name}を接続先から外す`}
+                    onClick={() => {
+                      setError("");
+                      setRecovery(undefined);
+                      const key = connectionKey(connection);
+                      if (save(connections().filter((item) => connectionKey(item) !== key)) && lastOpened() === key) {
+                        rememberLastOpened();
+                      }
+                    }}>
+                    接続先から外す
                   </button>
-                </Show>
+                  <Show when={props.clearData && connection.profile !== "shared"}>
+                    <button class="web-remove" type="button" disabled={locked()}
+                      onClick={() => { setError(""); setStatus(""); setRecovery(undefined); setClearCandidate(connection); }}>
+                      保存データを消去…
+                    </button>
+                  </Show>
+                  <p class="web-note">接続先を外してもログインは残ります。</p>
+                </details>
                 <Show when={clearCandidate() && connectionKey(clearCandidate()!) === connectionKey(connection)}>
                   <section class="web-clear" aria-label={`${connection.name}の保存データ消去の確認`}>
                     <h3>{connection.name}の保存データを消去しますか？</h3>
@@ -251,29 +279,29 @@ export function WebHome(props: {
               </li>
             )}</For>
           </ul>
-          <p class="web-note">接続先を外してもログアウトはしません。ログアウトは各サイトで行えます。</p>
         </Show>
         <Show when={connectionsLoaded && !connections().length}>
           <button class="web-primary" type="button" disabled={locked()}
             onClick={() => addConnection(OFFICIAL_TAKOSUMI_ORIGIN, "Takosumi")}>
-            app.takosumi.com を開く
+            Takosumiを使う
           </button>
+          <p class="web-official-origin">app.takosumi.com</p>
         </Show>
-        <form onSubmit={(event) => { event.preventDefault(); addConnection(url(), name()); }}>
-          <h3>{connections().length ? "接続先を追加" : "別の接続先"}</h3>
-          <p class="web-note">同じ接続先を、別のログインで追加することもできます。</p>
-          <label for="connection-url">接続先URL</label>
-          <input id="connection-url" type="url" required autocomplete="url"
-            placeholder="https://takosumi.example.com" value={url()} disabled={locked()}
-            onInput={(event) => setUrl(event.currentTarget.value)} />
-          <label for="connection-name">名前 <span>（任意）</span></label>
-          <input id="connection-name" type="text" maxlength={80} value={name()}
-            placeholder="自分のTakosumi" disabled={locked()}
-            onInput={(event) => setName(event.currentTarget.value)} />
-          <button class="web-primary" classList={{ "web-secondary": connectionsLoaded && !connections().length }}
-            type="submit" disabled={locked()}
-            ref={() => observe("save_element")}>保存して開く</button>
-        </form>
+        <details class="web-setup" id="connection-setup" ref={(element) => { setupDetails = element; }}>
+          <summary>{connections().length ? "接続先を追加" : "別の接続先"}</summary>
+          <form onSubmit={(event) => { event.preventDefault(); addConnection(url(), name()); }}>
+            <label for="connection-url">接続先URL</label>
+            <input id="connection-url" type="url" required autocomplete="url"
+              placeholder="https://takosumi.example.com" value={url()} disabled={locked()}
+              onInput={(event) => setUrl(event.currentTarget.value)} />
+            <label for="connection-name">名前 <span>（任意）</span></label>
+            <input id="connection-name" type="text" maxlength={80} value={name()}
+              placeholder="自分のTakosumi" disabled={locked()}
+              onInput={(event) => setName(event.currentTarget.value)} />
+            <button class="web-primary web-secondary" type="submit" disabled={locked()}
+              ref={() => observe("save_element")}>保存して開く</button>
+          </form>
+        </details>
       </section>
       <Show when={pendingPermissions().length}>
         <section aria-labelledby="permissions-heading">

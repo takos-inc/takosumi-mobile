@@ -43,6 +43,11 @@ internal object AppScreenRegistry {
         /** URL the screen was opened with; reopening with it keeps the state. */
         var launchUrl: String = ""
         var lastUrl: String = ""
+        /** A visible root 4xx/5xx (or network error) must not suppress Home retry. */
+        var failedHomeDocument = false
+        fun isWebHomeRoot(url: String?): Boolean =
+            !popup && origins == null && url == launchUrl && ScreenRequest.isWebHomeUrl(launchUrl) &&
+                key == ScreenRequest.webHomeKey(launchUrl, profile)
         val resumeState = AppScreenResumeTracker()
         var title: String = ""
         var host: AppScreenActivity? = null

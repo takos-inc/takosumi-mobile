@@ -522,6 +522,16 @@ class AppScreenActivity : AppCompatActivity() {
         backButton.alpha = if (canGoBack) 1f else 0.35f
     }
 
+    private fun goToWebHome() {
+        if (request.popup || !request.webHome) return
+        val current = entry ?: return
+        // Keep an already successful root document and its in-page state.
+        // An unfinished or failed initial root load must still be retried.
+        if (current.webView.url == request.url && !current.failedHomeDocument &&
+            current.resumeState.canRemember(request.url)) return
+        current.webView.loadUrl(request.url)
+    }
+
     private fun applyTaskDescription() {
         if (request.popup) return
         val label = request.title.ifBlank { AppScreenPolicy.displayHost(request.url) }
@@ -534,10 +544,10 @@ class AppScreenActivity : AppCompatActivity() {
 
     private fun showMenu(anchor: View) {
         val menu = PopupMenu(this, anchor)
-        if (!request.popup && request.webHome) menu.menu.add(0, MENU_HOME, 0, "アプリホームへ")
+        if (!request.popup && request.webHome) menu.menu.add(0, MENU_RELOAD, 0, "再読み込み")
         menu.menu.add(0, MENU_SHARE, 1, "共有")
-        menu.menu.add(0, MENU_BROWSER_VIEW, 1, "ブラウザの画面で開く")
-        menu.menu.add(0, MENU_BROWSER, 2, "ブラウザで開く")
+        menu.menu.add(0, MENU_BROWSER_VIEW, 1, "アプリ内ブラウザで開く")
+        menu.menu.add(0, MENU_BROWSER, 2, "外部ブラウザで開く")
         val client = request.client.takeUnless { request.popup }
         if (client != null) {
             menu.menu.add(0, MENU_CLIENT, 3, if (client.verified) "${client.name}で開く" else "${client.name}で開く…")
@@ -550,7 +560,7 @@ class AppScreenActivity : AppCompatActivity() {
         menu.menu.add(0, MENU_CLOSE, 7, "閉じる")
         menu.setOnMenuItemClickListener { item ->
             when (item.itemId) {
-                MENU_HOME -> entry?.webView?.loadUrl(request.url)
+                MENU_RELOAD -> entry?.webView?.reload()
                 MENU_SHARE -> share()
                 MENU_BROWSER_VIEW -> openBrowserView(AppScreenRules.shareable(currentUrl() ?: appRequest().url))
                 MENU_BROWSER -> currentUrl()?.let { openInBrowser(AppScreenRules.shareable(it)) }
@@ -848,6 +858,9 @@ class AppScreenActivity : AppCompatActivity() {
 
         override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
             if (view !== entry?.webView) return
+            if (bound.isWebHomeRoot(url)) {
+                bound.failedHomeDocument = false
+            }
             // native-observation-begin:page_start
             nativeRecord(AppScreenObservation.Stage.PAGE_START, bound, nativeViewIdentity(view))
             // native-observation-end:page_start
@@ -893,11 +906,22 @@ class AppScreenActivity : AppCompatActivity() {
             // Subresources and rendered HTTP error responses do not turn a
             // successful main document into a failed navigation.
             if (view === entry?.webView && request.isForMainFrame) {
+                if (bound.isWebHomeRoot(request.url.toString())) {
+                    bound.failedHomeDocument = true
+                }
                 if (request.url.toString() == view.url) {
                     mediaConsent.cancel()
                     fileSelection.cancel()
                 }
                 bound.resumeState.failed(request.url.toString())
+            }
+        }
+
+        override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
+            if (view === entry?.webView && request.isForMainFrame &&
+                bound.isWebHomeRoot(request.url.toString()) &&
+                errorResponse.statusCode >= 400) {
+                bound.failedHomeDocument = true
             }
         }
 
@@ -953,6 +977,7 @@ class AppScreenActivity : AppCompatActivity() {
             if (view === entry?.webView) {
                 mediaConsent.cancel()
                 fileSelection.cancel()
+                if (bound.isWebHomeRoot(error.url)) bound.failedHomeDocument = true
                 // This callback has no main-frame flag. Conservatively keep
                 // the last successful metadata even if a subframe failed TLS.
                 bound.resumeState.failed(error.url)
@@ -1080,7 +1105,11 @@ class AppScreenActivity : AppCompatActivity() {
             // native-observation-end:back-suffix
         }
         bar.addView(backButton)
-        bar.addView(barButton("↻", "再読み込み") { entry?.webView?.reload() })
+        if (!request.popup && request.webHome) {
+            bar.addView(barButton("⌂", "Takosumiホーム") { goToWebHome() })
+        } else {
+            bar.addView(barButton("↻", "再読み込み") { entry?.webView?.reload() })
+        }
         bar.addView(barButton("⋮", "メニュー") { showMenu(it) })
         root.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
 
@@ -1143,7 +1172,7 @@ class AppScreenActivity : AppCompatActivity() {
         const val MENU_BROWSER_VIEW = 6
         const val MENU_CLIENT = 7
         const val MENU_CHOOSE = 8
-        const val MENU_HOME = 9
+        const val MENU_RELOAD = 9
         val BAR_COLOR = Color.parseColor("#151517")
         val FOREGROUND = Color.parseColor("#F5F5F6")
     }
@@ -1174,6 +1203,7 @@ internal fun refusedMainFrame(request: WebResourceRequest, origins: ScreenOrigin
 /** Client for a webview no activity shows: keeps the policy, asks nothing. */
 internal class DetachedScreenClient(private val entry: AppScreenRegistry.Entry) : WebViewClient() {
     override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+        if (entry.isWebHomeRoot(url)) entry.failedHomeDocument = false
         entry.resumeState.started(url)
     }
 
@@ -1186,7 +1216,16 @@ internal class DetachedScreenClient(private val entry: AppScreenRegistry.Entry) 
     }
 
     override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-        if (request.isForMainFrame) entry.resumeState.failed(request.url.toString())
+        if (request.isForMainFrame) {
+            if (entry.isWebHomeRoot(request.url.toString())) entry.failedHomeDocument = true
+            entry.resumeState.failed(request.url.toString())
+        }
+    }
+
+    override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
+        if (request.isForMainFrame && entry.isWebHomeRoot(request.url.toString()) && errorResponse.statusCode >= 400) {
+            entry.failedHomeDocument = true
+        }
     }
 
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
@@ -1197,6 +1236,7 @@ internal class DetachedScreenClient(private val entry: AppScreenRegistry.Entry) 
         if (refusedMainFrame(request, entry.origins)) blockedResponse() else null
 
     override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
+        if (entry.isWebHomeRoot(error.url)) entry.failedHomeDocument = true
         entry.resumeState.failed(error.url)
         handler.cancel()
     }

@@ -861,9 +861,9 @@ def failure_job_summary(data):
         result["category"] = "xctest_failure"
         # Only current public fixture assertion/call sites, never arbitrary
         # filenames, messages, titles, URLs or values from XCTest diagnostics.
-        allowed = {"15", "18", "22", "30", "44", "51", "60", "67", "69", "71", "82", "89", "95", "100",
-                   "107", "111", "127", "129", "161", "165", "187", "189", "190", "195", "204", "207",
-                   "212", "215", "226", "233"}
+        allowed = {"15", "18", "22", "30", "44", "51", "60", "73", "77", "86", "88", "90", "101",
+                   "108", "114", "119", "125", "132", "136", "152", "154", "189", "193", "215",
+                   "217", "218", "223", "232", "235", "242", "245", "256", "263"}
         sources = []
         for line in text.splitlines():
             location, separator, _ = line.partition(f": error: {identity} : ")
