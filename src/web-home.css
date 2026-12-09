@@ -32,6 +32,7 @@ body:has(.web-home) { margin: 0; background: #0a0a0b; }
 .web-home label span { color: #aaaab2; }
 .web-home input { width: 100%; min-height: 48px; margin: 0 0 24px; padding: 12px; border: 1px solid #45454b; border-radius: 8px; background: #171719; color: inherit; }
 .web-primary { width: 100%; padding: 14px; border-radius: 8px; border: 0; background: #f5483d; color: white; font-weight: 600; }
+.web-secondary { border: 1px solid #656570; background: #28282d; }
 .web-error { color: #ffa8a3; line-height: 1.7; border-left: 3px solid #f5483d; padding-left: 16px; overflow-wrap: anywhere; }
 .web-legacy { margin-top: 32px; color: #aaaab2; font-size: 13px; }
 .web-legacy summary { cursor: pointer; padding: 12px 0; }

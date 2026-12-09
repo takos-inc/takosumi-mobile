@@ -11,6 +11,8 @@ import {
   type WebPermissionPrompts,
 } from "./web-permissions.ts";
 
+const OFFICIAL_TAKOSUMI_ORIGIN = "https://app.takosumi.com";
+
 export function WebHome(props: {
   readonly open: (connection: WebConnection) => Promise<void>;
   readonly clearData?: (connection: WebConnection) => Promise<void>;
@@ -75,8 +77,10 @@ export function WebHome(props: {
   const busy = () => Boolean(opening()) || clearing();
   const locked = () => busy() || clearCandidate() !== undefined;
   observe("connections_begin");
+  let connectionsLoaded = false;
   try {
     setConnections(loadWebConnections(props.storage));
+    connectionsLoaded = true;
     observe("connections_end");
   } catch {
     setError("接続先の保存内容を読み込めませんでした。");
@@ -134,15 +138,14 @@ export function WebHome(props: {
     }
   }
 
-  function add(event: SubmitEvent) {
-    event.preventDefault();
+  function addConnection(input: string, title: string) {
     if (locked()) return;
     setError("");
     setRecovery(undefined);
     try {
-      const connection = newWebConnection(connections(), url(), name());
       const next = connections();
       if (next.length >= 32) throw new Error("接続先は32件まで保存できます。");
+      const connection = newWebConnection(next, input, title);
       if (save([...next, connection])) {
         setUrl("");
         setName("");
@@ -250,18 +253,25 @@ export function WebHome(props: {
           </ul>
           <p class="web-note">接続先を外してもログアウトはしません。ログアウトは各サイトで行えます。</p>
         </Show>
-        <form onSubmit={add}>
-          <h3>{connections().length ? "接続先を追加" : "Takosumiにつなぐ"}</h3>
+        <Show when={connectionsLoaded && !connections().length}>
+          <button class="web-primary" type="button" disabled={locked()}
+            onClick={() => addConnection(OFFICIAL_TAKOSUMI_ORIGIN, "Takosumi")}>
+            app.takosumi.com を開く
+          </button>
+        </Show>
+        <form onSubmit={(event) => { event.preventDefault(); addConnection(url(), name()); }}>
+          <h3>{connections().length ? "接続先を追加" : "別の接続先"}</h3>
           <p class="web-note">同じ接続先を、別のログインで追加することもできます。</p>
           <label for="connection-url">接続先URL</label>
           <input id="connection-url" type="url" required autocomplete="url"
-            placeholder="https://app.takosumi.com" value={url()} disabled={locked()}
+            placeholder="https://takosumi.example.com" value={url()} disabled={locked()}
             onInput={(event) => setUrl(event.currentTarget.value)} />
           <label for="connection-name">名前 <span>（任意）</span></label>
           <input id="connection-name" type="text" maxlength={80} value={name()}
             placeholder="自分のTakosumi" disabled={locked()}
             onInput={(event) => setName(event.currentTarget.value)} />
-          <button class="web-primary" type="submit" disabled={locked()}
+          <button class="web-primary" classList={{ "web-secondary": connectionsLoaded && !connections().length }}
+            type="submit" disabled={locked()}
             ref={() => observe("save_element")}>保存して開く</button>
         </form>
       </section>

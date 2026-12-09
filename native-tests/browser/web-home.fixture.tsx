@@ -2,7 +2,7 @@
 import { render } from "solid-js/web";
 import { createSignal } from "solid-js";
 import { WebHome } from "../../src/web-home.tsx";
-import { CONNECTIONS_KEY, type WebConnection } from "../../src/web-connections.ts";
+import { CONNECTIONS_KEY, webHomeRequest, type WebConnection } from "../../src/web-connections.ts";
 import { clearWebProfileData } from "../../src/web-profile-data.ts";
 import type { PendingPermission, PermissionAnswer, WebPermissionPrompts } from "../../src/web-permissions.ts";
 import "../../src/web-home.css";
@@ -12,7 +12,8 @@ const initial: WebConnection[] = [
   { name: "Personal", origin: "https://sumi.example", profile: "22222222-2222-4222-8222-222222222222" },
   { name: "Legacy", origin: "https://legacy.example", profile: "shared" },
 ];
-const preferences = new Map([[CONNECTIONS_KEY, JSON.stringify(initial)]]);
+const emptyConnections = new URLSearchParams(location.search).has("empty");
+const preferences = new Map(emptyConnections ? [] : [[CONNECTIONS_KEY, JSON.stringify(initial)]]);
 const opened: WebConnection[] = [];
 const clears: { command: string; args: unknown }[] = [];
 let pending: { resolve: (value: unknown) => void; reject: (reason: unknown) => void } | undefined;
@@ -23,7 +24,8 @@ let permissionAnswer: { resolve: (list: readonly PendingPermission[]) => void; r
 const answers: { prompt: PendingPermission; decision: PermissionAnswer }[] = [];
 let unlistened = 0;
 const fixture = {
-  snapshot: () => ({ opened, clears, saved: JSON.parse(preferences.get(CONNECTIONS_KEY)!) }),
+  snapshot: () => ({ opened, clears, saved: JSON.parse(preferences.get(CONNECTIONS_KEY) ?? "null") }),
+  openRequests: () => opened.map(webHomeRequest),
   finish(value: unknown) {
     const operation = pending;
     if (!operation) throw new Error("No pending fixture clear");

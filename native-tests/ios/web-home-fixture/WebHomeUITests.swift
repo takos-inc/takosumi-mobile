@@ -63,7 +63,7 @@ final class WebHomeUITests: XCTestCase {
 
     private func addConnection(_ name: String) {
         let nameInput = app.webViews.textFields.matching(NSPredicate(format: "placeholderValue == %@", "自分のTakosumi")).firstMatch
-        let urlInput = app.webViews.textFields.matching(NSPredicate(format: "placeholderValue == %@", "https://app.takosumi.com")).firstMatch
+        let urlInput = app.webViews.textFields.matching(NSPredicate(format: "placeholderValue == %@", "https://takosumi.example.com")).firstMatch
         XCTAssertTrue(nameInput.waitForExistence(timeout: 10))
         nameInput.tap()
         app.typeText(name)

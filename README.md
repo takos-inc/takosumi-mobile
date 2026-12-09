@@ -1,8 +1,8 @@
 # Takosumi Mobile
 
 The Tauri Takosumi client for Android, iOS, Windows, macOS and Linux. A fresh
-launch opens the shared connection picker. Choose a Takosumi instance — Hosted,
-operator-managed or self-hosted — and use its Web sign-in, home and apps.
+launch offers app.takosumi.com and a form for another HTTPS origin. Choose a
+Takosumi instance and use that site's Web sign-in, home and apps in the App.
 The previous iOS/Android client and its saved credentials remain available
 through an explicit choice.
 

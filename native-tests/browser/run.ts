@@ -124,12 +124,18 @@ try {
   const version = await command("Browser.getVersion");
   await command("Runtime.enable");
   await command("Page.enable");
-  await command("Page.navigate", { url: `http://127.0.0.1:${address.port}/native-tests/browser/web-home.html` });
-  const readyDeadline = Date.now() + 10_000;
-  while (!await evaluate("typeof resetFixture !== 'undefined' && document.querySelectorAll('.web-connections li').length === 3")) {
-    assert(Date.now() < readyDeadline, "Shared WebHome did not render");
-    await delay(25); // Component readiness only; data verdicts below are once-only.
+  const fixtureUrl = `http://127.0.0.1:${address.port}/native-tests/browser/web-home.html`;
+  async function navigateFixture(url: string, connectionCount: number) {
+    await command("Page.navigate", { url });
+    const readyDeadline = Date.now() + 10_000;
+    while (!await evaluate(`location.href === ${JSON.stringify(url)} && typeof resetFixture !== 'undefined' && document.querySelectorAll('.web-connections li').length === ${connectionCount}`)) {
+      assert(Date.now() < readyDeadline, "Shared WebHome did not render");
+      await delay(25); // Component readiness only.
+    }
   }
+  const officialButton = "[...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'app.takosumi.com を開く')";
+  await navigateFixture(fixtureUrl, 3);
+  await check(`!(${officialButton})`, "Returning profiles were replaced by the first-run choice");
   const initial = await evaluate("resetFixture.snapshot().saved");
   await check("[...document.querySelectorAll('button')].filter(b => b.textContent.trim() === '保存データを消去…').length === 2", "Shared legacy store was offered clear");
   await check("typeof window.__TAURI_INTERNALS__ === 'undefined'", "Fixture unexpectedly received native IPC");
@@ -207,12 +213,42 @@ try {
   await evaluate(`resetFixture.permissions.finishList([${JSON.stringify(firstPrompt)}])`);
   await check(`!${permissionPanel}`, "A late snapshot revived a retired permission surface");
   await check("resetFixture.permissions.snapshot().unlistened === 3", "Permission registrations were not released exactly once");
+
+  const emptyUrl = `${fixtureUrl}?empty`;
+  await navigateFixture(emptyUrl, 0);
+  await check(`(${officialButton}) && document.querySelector('#connection-url').value === '' && resetFixture.snapshot().opened.length === 0 && resetFixture.snapshot().saved === null`,
+    "First run should offer the official site without saving or opening it");
+  await screenshot("mobile-first-connection", 390, 844, true);
+  await evaluate(`(() => { const button = ${officialButton}; button.click(); button.click(); })()`);
+  const official = await evaluate("resetFixture.snapshot()");
+  assert.equal(official.saved.length, 1, "One selection must create one profile");
+  assert.deepEqual(official.opened, official.saved, "The official site must open using the saved profile");
+  assert.match(official.saved[0].profile, /^[0-9a-f-]{36}$/);
+  assert.equal(official.saved[0].origin, "https://app.takosumi.com");
+  assert.equal((await evaluate("resetFixture.openRequests()"))[0].url, "https://app.takosumi.com/");
+  await click("Takosumi", "接続先から外す");
+  await check(`Boolean(${officialButton})`, "The first-run option did not return after removing the only connection");
+
+  await navigateFixture(`${emptyUrl}&custom`, 0);
+  await evaluate(`(() => {
+    const field = document.querySelector('#connection-url');
+    field.value = 'https://self-hosted.example';
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    field.form.requestSubmit();
+  })()`);
+  const custom = await evaluate("resetFixture.snapshot()");
+  assert.equal(custom.saved.length, 1);
+  assert.deepEqual(custom.opened, custom.saved);
+  assert.equal(custom.saved[0].origin, "https://self-hosted.example");
+  assert.notEqual(custom.saved[0].profile, official.saved[0].profile);
+  assert.equal((await evaluate("resetFixture.openRequests()"))[0].url, "https://self-hosted.example/");
   assert.equal(errors.length, 0, JSON.stringify(errors));
   assert.deepEqual(await sourceHashes(), before, "Fixture or shared source changed during the run");
-  finalReceipt = { result: "pass", component: "shared WebHome + clear and permission adapters",
+  finalReceipt = { result: "pass", component: "shared WebHome + connection, clear and permission adapters",
     native: "synthetic, no engine deletion or native permission", node: process.version, browser: version, sourceHashes: before,
     cases: ["shared clear hidden", "confirmation lock", "cancel", "pending", "false receipt", "completed receipt", "native refusal", "preference removal",
-      "permission initial snapshot ordering", "permission answer ordering", "permission failure and explicit retry", "retired permission callbacks and snapshots"], final };
+      "permission initial snapshot ordering", "permission answer ordering", "permission failure and explicit retry", "retired permission callbacks and snapshots",
+      "official first connection", "custom first connection"], final };
  } catch (error) {
   testError = error;
   startupObservation.failure(error);
@@ -246,4 +282,4 @@ try {
 }
 assert(finalReceipt && lifecycle, "No completed UI and browser lifecycle receipt");
 await writeFile(`${output}/receipt.json`, JSON.stringify({ ...finalReceipt, lifecycle, privateProfileRemoved: true }, null, 2));
-console.log("PASS: real shared WebHome clear and permission ordering/error/retirement; native adapters are simulated");
+console.log("PASS: real shared WebHome connection, clear and permission cases; native adapters are simulated");
