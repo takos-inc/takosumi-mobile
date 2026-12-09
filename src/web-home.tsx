@@ -33,6 +33,7 @@ export function WebHome(props: {
   const [error, setError] = createSignal("");
   const [opening, setOpening] = createSignal<string>();
   const [lastOpened, setLastOpened] = createSignal<string>();
+  const [managing, setManaging] = createSignal(false);
   const [clearCandidate, setClearCandidate] = createSignal<WebConnection>();
   const [clearing, setClearing] = createSignal(false);
   const [status, setStatus] = createSignal("");
@@ -40,6 +41,7 @@ export function WebHome(props: {
   const [pendingPermissions, setPendingPermissions] = createSignal<readonly PendingPermission[]>([]);
   const [answering, setAnswering] = createSignal<string>();
   let setupDetails: HTMLDetailsElement | undefined;
+  let alternateHeading: HTMLHeadingElement | undefined;
   let permissionRevision = 0;
   createEffect(() => {
     const prompts = props.permissionPrompts;
@@ -97,6 +99,15 @@ export function WebHome(props: {
     } catch { /* The connection list can still be used. */ }
   }
 
+  const firstSignIn = () => connectionsLoaded && connections().length === 0;
+
+  function closeAlternateSignIn() {
+    if (!setupDetails || locked()) return;
+    setError("");
+    setupDetails.open = false;
+    setupDetails.querySelector("summary")?.focus();
+  }
+
   function rememberLastOpened(key?: string) {
     setLastOpened(key);
     try {
@@ -118,6 +129,7 @@ export function WebHome(props: {
 
   async function open(connection: WebConnection) {
     if (locked()) return;
+    setManaging(false);
     setError("");
     setStatus("");
     setRecovery(undefined);
@@ -224,14 +236,13 @@ export function WebHome(props: {
   }
 
   return (
-    <main class="web-home" classList={{ "web-sign-in": !connections().length }}>
+    <main class="web-home" classList={{ "web-sign-in": firstSignIn() }}>
       <header class="web-heading">
         <img class="web-mark" src="/brand/takosumi.png" width="64" height="64" alt="" />
         <h1>Takosumi</h1>
       </header>
-      <section aria-label="ログイン先">
+      <section class="web-entry" aria-label="ログイン先">
         <Show when={connections().length}>
-          <h2>ログイン先</h2>
           <ul class="web-connections">
             <For each={connections()}>{(connection) => (
               <li>
@@ -240,31 +251,35 @@ export function WebHome(props: {
                   onClick={() => void open(connection)}>
                   <strong>{connection.name}</strong>
                   <span>{connection.origin}</span>
-                  <small>{opening() === connectionKey(connection) ? "開いています…" :
-                    lastOpened() === connectionKey(connection) ? "前の画面へ戻る" : "開く"}</small>
+                  <small classList={{ "web-sr-only": opening() !== connectionKey(connection) && lastOpened() !== connectionKey(connection) }}>
+                    {opening() === connectionKey(connection) ? "開いています…" :
+                      lastOpened() === connectionKey(connection) ? "前の画面へ戻る" : "開く"}
+                  </small>
                 </button>
-                <details class="web-settings">
-                  <summary aria-label={`${connection.name}の設定`}>設定</summary>
-                  <button class="web-remove" type="button" disabled={locked()}
-                    aria-label={`${connection.name}を接続先から外す`}
-                    onClick={() => {
-                      setError("");
-                      setRecovery(undefined);
-                      const key = connectionKey(connection);
-                      if (save(connections().filter((item) => connectionKey(item) !== key)) && lastOpened() === key) {
-                        rememberLastOpened();
-                      }
-                    }}>
-                    接続先から外す
-                  </button>
-                  <Show when={props.clearData && connection.profile !== "shared"}>
+                <Show when={managing()}>
+                  <details class="web-settings">
+                    <summary aria-label={`${connection.name}の設定`}>設定</summary>
                     <button class="web-remove" type="button" disabled={locked()}
-                      onClick={() => { setError(""); setStatus(""); setRecovery(undefined); setClearCandidate(connection); }}>
-                      保存データを消去…
+                      aria-label={`${connection.name}を接続先から外す`}
+                      onClick={() => {
+                        setError("");
+                        setRecovery(undefined);
+                        const key = connectionKey(connection);
+                        if (!save(connections().filter((item) => connectionKey(item) !== key))) return;
+                        if (lastOpened() === key) rememberLastOpened();
+                        if (!connections().length) setManaging(false);
+                      }}>
+                      接続先から外す
                     </button>
-                  </Show>
-                  <p class="web-note">接続先を外してもログインは残ります。</p>
-                </details>
+                    <Show when={props.clearData && connection.profile !== "shared"}>
+                      <button class="web-remove" type="button" disabled={locked()}
+                        onClick={() => { setError(""); setStatus(""); setRecovery(undefined); setClearCandidate(connection); }}>
+                        保存データを消去…
+                      </button>
+                    </Show>
+                    <p class="web-note">接続先を外してもログインは残ります。</p>
+                  </details>
+                </Show>
                 <Show when={clearCandidate() && connectionKey(clearCandidate()!) === connectionKey(connection)}>
                   <section class="web-clear" aria-label={`${connection.name}の保存データ消去の確認`}>
                     <h3>{connection.name}の保存データを消去しますか？</h3>
@@ -280,15 +295,25 @@ export function WebHome(props: {
             )}</For>
           </ul>
         </Show>
-        <Show when={connectionsLoaded && !connections().length}>
+        <Show when={firstSignIn()}>
           <button class="web-primary" type="button" disabled={locked()}
             onClick={() => addConnection(OFFICIAL_TAKOSUMI_ORIGIN, "Takosumi")}>
-            Takosumiにログイン
+            ログイン
           </button>
-          <p class="web-official-origin">app.takosumi.com</p>
         </Show>
-        <details class="web-setup" id="connection-setup" ref={(element) => { setupDetails = element; }}>
+        <details class="web-setup" id="connection-setup" ref={(element) => { setupDetails = element; }}
+          onToggle={(event) => {
+            if (event.currentTarget.open && firstSignIn()) alternateHeading?.focus();
+          }}>
           <summary>{connections().length ? "ログイン先を追加" : "別のTakosumiでログイン"}</summary>
+          <Show when={firstSignIn()}>
+            <button class="web-sign-in-back" type="button" disabled={locked()} onClick={closeAlternateSignIn}>
+              戻る
+            </button>
+            <h1 class="web-alternate-title" tabIndex={-1} ref={(element) => { alternateHeading = element; }}>
+              別のTakosumiでログイン
+            </h1>
+          </Show>
           <form onSubmit={(event) => { event.preventDefault(); addConnection(url(), name()); }}>
             <label for="connection-url">TakosumiのURL</label>
             <input id="connection-url" type="url" required autocomplete="url"
@@ -298,10 +323,26 @@ export function WebHome(props: {
             <input id="connection-name" type="text" maxlength={80} value={name()}
               placeholder="自分のTakosumi" disabled={locked()}
               onInput={(event) => setName(event.currentTarget.value)} />
-            <button class="web-primary web-secondary" type="submit" disabled={locked()}
+            <button class="web-primary" classList={{ "web-secondary": !firstSignIn() }} type="submit" disabled={locked()}
               ref={() => observe("save_element")}>保存して開く</button>
           </form>
+          <Show when={props.allowLegacyMobile}>
+            <details class="web-legacy">
+              <summary>以前のモバイル版</summary>
+              <p class="web-note">この端末に保存した以前のログインは、旧モバイル画面で利用できます。</p>
+              <a href="?web-client=0" onClick={(event) => {
+                event.preventDefault();
+                location.replace("?web-client=0");
+              }}>保存済みログインを開く</a>
+            </details>
+          </Show>
         </details>
+        <Show when={connections().length}>
+          <button class="web-manage" id="connection-management-toggle" type="button"
+            aria-expanded={managing()} disabled={locked()} onClick={() => setManaging(!managing())}>
+            ログイン先を管理
+          </button>
+        </Show>
       </section>
       <Show when={pendingPermissions().length}>
         <section aria-labelledby="permissions-heading">
@@ -334,16 +375,6 @@ export function WebHome(props: {
         </section>
       )}</Show>
       <Show when={status()}><p class="web-note" role="status">{status()}</p></Show>
-      <Show when={props.allowLegacyMobile}>
-        <details class="web-legacy">
-          <summary>以前のモバイル版を使っていた方</summary>
-          <p class="web-note">この端末に保存した以前のログインは、旧モバイル画面で利用できます。</p>
-          <a href="?web-client=0" onClick={(event) => {
-            event.preventDefault();
-            location.replace("?web-client=0");
-          }}>保存済みログインを開く</a>
-        </details>
-      </Show>
     </main>
   );
 }

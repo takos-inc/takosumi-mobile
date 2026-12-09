@@ -42,30 +42,85 @@ body:has(.web-home) {
 .web-home :is(button, input, summary):focus-visible { outline: 2px solid var(--picker-focus); outline-offset: 3px; }
 .web-heading { margin-bottom: 24px; text-align: center; }
 .web-mark { display: block; width: 48px; height: 48px; margin: auto; border-radius: 13px; object-fit: contain; }
-.web-sign-in .web-mark { width: 64px; height: 64px; border-radius: 17px; }
+.web-sign-in {
+  display: flex;
+  flex-direction: column;
+  max-width: 416px;
+}
+.web-sign-in .web-heading {
+  flex: 1 0 auto;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 16px;
+  margin: 0;
+  padding: 32px 0;
+}
+.web-sign-in .web-mark { width: 84px; height: 84px; border-radius: 22px; }
+.web-sign-in .web-heading h1 { margin: 0; font-size: 34px; }
 .web-home h1 { margin: 16px 0 8px; font-size: 32px; letter-spacing: -.04em; }
 .web-home h2 { font-size: 18px; margin: 0 0 12px; }
 .web-home h3 { font-size: 17px; margin: 0 0 16px; }
-.web-connections { list-style: none; padding: 0; margin: 0; }
-.web-connections li { margin-bottom: 12px; }
-.web-connection { display: grid; width: 100%; padding: 16px; gap: 4px; text-align: left; color: inherit; background: var(--picker-surface); border: 1px solid var(--picker-line); border-radius: 12px; }
-.web-connection:hover, .web-recent { border-color: var(--picker-focus); }
+.web-connections { list-style: none; padding: 0; margin: 0; border: 1px solid var(--picker-line); border-radius: 14px; background: var(--picker-surface); overflow: hidden; }
+.web-connections li + li { border-top: 1px solid var(--picker-line); }
+.web-connection { position: relative; display: grid; gap: 4px; width: 100%; padding: 14px 44px 14px 16px; text-align: left; color: inherit; background: transparent; border: 0; }
+.web-connection:hover { background: var(--picker-control); }
+.web-connection:focus-visible { outline-offset: -3px; }
+.web-connection::after { content: ""; position: absolute; top: calc(50% - 4px); right: 20px; width: 7px; height: 7px; border: solid var(--picker-muted); border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); }
 .web-connection strong { font-size: 18px; overflow-wrap: anywhere; }
 .web-connection span { color: var(--picker-muted); font-size: 14px; overflow-wrap: anywhere; }
 .web-connection small { color: var(--picker-focus); margin-top: 4px; }
-.web-settings { color: var(--picker-muted); font-size: 14px; }
+.web-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.web-settings { margin: 0 16px; color: var(--picker-muted); font-size: 14px; }
 .web-home summary { min-height: 44px; padding: 12px 4px; }
 .web-settings[open] { margin-bottom: 8px; }
 .web-home .web-remove { min-height: 44px; border: 0; padding: 8px; background: transparent; color: inherit; font-size: 14px; }
 .web-clear { margin: 8px 0 16px; padding: 16px; border: 1px solid var(--picker-outline); border-radius: 12px; background: var(--picker-surface); }
+.web-connections .web-clear { margin-inline: 16px; }
 .web-clear h3 { overflow-wrap: anywhere; }
 .web-clear p { color: var(--picker-muted); font-size: 14px; line-height: 1.6; }
 .web-clear button { min-height: 44px; margin-right: 12px; margin-bottom: 8px; padding: 10px 14px; border: 1px solid var(--picker-outline); border-radius: 8px; background: var(--picker-control); color: inherit; }
 .web-note { font-size: 13px; line-height: 1.6; color: var(--picker-muted); }
 .web-setup { margin-top: 12px; }
 .web-setup > summary { color: var(--picker-muted); font-weight: 600; }
-.web-sign-in .web-setup > summary { display: list-item; width: max-content; max-width: 100%; margin-inline: auto; }
-.web-official-origin { margin: 8px 0 16px; text-align: center; color: var(--picker-muted); font-size: 14px; }
+.web-home .web-manage { min-height: 44px; padding: 8px 4px; border: 0; background: transparent; color: var(--picker-muted); font-size: 14px; }
+.web-sign-in .web-setup { margin-top: 8px; }
+.web-sign-in .web-setup > summary {
+  display: grid;
+  place-items: center;
+  list-style: none;
+  text-align: center;
+}
+.web-sign-in .web-setup > summary::-webkit-details-marker { display: none; }
+.web-sign-in:has(.web-setup[open]) .web-heading,
+.web-sign-in .web-entry:has(.web-setup[open]) > .web-primary,
+.web-sign-in .web-setup[open] > summary { display: none; }
+.web-sign-in .web-setup[open] { margin-top: 0; }
+.web-home .web-sign-in-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 4px;
+  color: var(--picker-muted);
+  background: transparent;
+  border: 0;
+}
+.web-sign-in-back::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border: solid currentColor;
+  border-width: 0 0 1.5px 1.5px;
+  transform: rotate(45deg);
+}
+.web-home .web-alternate-title {
+  margin: 20px 0 24px;
+  font-size: 24px;
+  letter-spacing: 0;
+}
+.web-alternate-title:focus { outline: none; }
 .web-home form { margin: 8px 0 0; }
 .web-home label { display: block; margin-bottom: 8px; font-size: 14px; }
 .web-home label span { color: var(--picker-muted); }
@@ -75,9 +130,12 @@ body:has(.web-home) {
 .web-error { color: var(--picker-focus); line-height: 1.7; border-left: 3px solid #f5483d; padding-left: 16px; overflow-wrap: anywhere; }
 .web-legacy { margin-top: 20px; color: var(--picker-muted); font-size: 13px; }
 .web-legacy summary { cursor: pointer; padding: 12px 0; }
-.web-sign-in .web-legacy { text-align: center; }
-.web-sign-in .web-legacy summary { width: max-content; max-width: 100%; margin-inline: auto; }
 .web-legacy a, .legacy-navigation a { display: inline-flex; align-items: center; min-height: 44px; color: var(--picker-focus, #ff8881); }
 .web-legacy a:focus-visible, .legacy-navigation a:focus-visible { outline: 2px solid var(--picker-focus, #ff8881); outline-offset: 3px; }
 .legacy-navigation { padding: max(12px, env(safe-area-inset-top)) 24px 12px; background: #0a0a0b; color: #f5f5f6; font: 14px/1.5 system-ui, sans-serif; }
 .legacy-navigation:not([hidden]) + #root .app-shell { padding-top: 24px; }
+@media (max-height: 480px) {
+  .web-sign-in .web-heading { padding-block: 16px; gap: 12px; }
+  .web-sign-in .web-mark { width: 56px; height: 56px; border-radius: 14px; }
+  .web-sign-in .web-heading h1 { font-size: 28px; }
+}

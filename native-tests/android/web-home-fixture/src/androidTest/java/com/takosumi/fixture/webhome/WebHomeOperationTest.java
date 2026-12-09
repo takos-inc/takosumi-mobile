@@ -226,7 +226,18 @@ public final class WebHomeOperationTest {
     }
 
     private void clearConnectionData(String name) {
-        // The destructive action is inside this saved connection's named settings.
+        // Management is opt-in. Require the account's settings to be absent
+        // before the single explicit reveal gesture, then bind its clear action.
+        assertFalse("Saved connection settings must start collapsed",
+            device.hasObject(By.desc(name + "の設定").pkg(TARGET)));
+        one(By.text("ログイン先を管理"), null, true);
+        click("ログイン先を管理");
+        UiObject2 namedSettings = device.findObject(By.desc(name + "の設定").pkg(TARGET));
+        if (namedSettings == null || namedSettings.getVisibleBounds().isEmpty()) {
+            List<UiObject2> views = device.findObjects(By.clazz("android.webkit.WebView").pkg(TARGET).scrollable(true));
+            assertEquals("The owned picker must have one scrollable WebView", 1, views.size());
+            views.get(0).scroll(Direction.UP, 0.8f);
+        }
         one(By.desc(name + "の設定")).click();
         long end = SystemClock.elapsedRealtime() + 15000;
         do {

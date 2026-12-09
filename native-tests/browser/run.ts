@@ -71,9 +71,13 @@ async function click(row: string, label: string) {
   })()`);
 }
 async function showSettings(name: string) {
-  await evaluate(`[...document.querySelectorAll('.web-settings > summary')]
-    .find(summary => summary.getAttribute('aria-label') === ${JSON.stringify(`${name}の設定`)})
-    .click()`);
+  await evaluate(`(() => {
+    const toggle = document.querySelector('#connection-management-toggle');
+    if (toggle.getAttribute('aria-expanded') !== 'true') toggle.click();
+    [...document.querySelectorAll('.web-settings > summary')]
+      .find(summary => summary.getAttribute('aria-label') === ${JSON.stringify(`${name}の設定`)})
+      .click();
+  })()`);
 }
 async function screenshot(name: string, width: number, height: number, mobile: boolean) {
   await command("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile });
@@ -138,15 +142,17 @@ try {
       await delay(25); // Component readiness only.
     }
   }
-  const officialButton = "[...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'Takosumiにログイン')";
+  const officialButton = "[...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'ログイン')";
   await navigateFixture(fixtureUrl, 3);
   await check(`!(${officialButton})`, "Returning profiles were replaced by the first-run choice");
   const initial = await evaluate("resetFixture.snapshot().saved");
-  await check("[...document.querySelectorAll('button')].filter(b => b.textContent.trim() === '保存データを消去…').length === 2", "Shared legacy store was offered clear");
-  await check("[...document.querySelectorAll('.web-settings')].every(section => !section.open)", "Management actions are exposed by default");
+  await check("!document.querySelector('.web-settings') && document.querySelector('#connection-management-toggle').getAttribute('aria-expanded') === 'false'",
+    "Management actions are exposed by default");
   await check("typeof window.__TAURI_INTERNALS__ === 'undefined'", "Fixture unexpectedly received native IPC");
+  await screenshot("mobile-saved-sign-in", 390, 844, true);
 
   await showSettings("Work");
+  await check("[...document.querySelectorAll('button')].filter(b => b.textContent.trim() === '保存データを消去…').length === 2", "Shared legacy store was offered clear");
   await click("Work", "保存データを消去…");
   await check("document.querySelector('.web-clear')?.getAttribute('aria-label') === 'Workの保存データ消去の確認'", "Wrong confirmation target");
   await check("[...document.querySelectorAll('form input,form button,.web-connection,.web-remove')].every(e => e.disabled)", "Other operations remain enabled during confirmation");
@@ -157,6 +163,8 @@ try {
 
   await evaluate("document.querySelector('.web-connection').click()");
   await check("document.querySelector('.web-connection small').textContent.includes('前の画面')", "Prior open control was not established");
+  await check("!document.querySelector('.web-settings')", "Opening a saved profile did not close management");
+  await showSettings("Work");
   await click("Work", "保存データを消去…");
   await click("Work", "保存データを消去");
   await check("document.querySelector('.web-clear').textContent.includes('消去しています') && [...document.querySelectorAll('.web-clear button')].every(b => b.disabled)", "Pending clear does not lock controls");
@@ -227,11 +235,23 @@ try {
   await check(`(${officialButton}) && !document.querySelector('#connection-setup').open && resetFixture.snapshot().opened.length === 0 && resetFixture.snapshot().saved === null`,
     "First run should offer the official site without exposing the custom form or opening a site");
   await screenshot("mobile-first-connection", 390, 844, true);
+  await check("!document.querySelector('#connection-setup .web-legacy summary').checkVisibility()",
+    "Old sign-in options clutter the initial screen");
   await check(`(() => {
-    const bounds = (${officialButton}).getBoundingClientRect();
-    return bounds.top > innerHeight * 0.3 && bounds.bottom < innerHeight * 0.65;
-  })()`, "The primary sign-in action is too close to a screen edge");
+    const primary = (${officialButton}).getBoundingClientRect();
+    const alternate = document.querySelector('#connection-setup > summary').getBoundingClientRect();
+    const brand = document.querySelector('.web-heading h1').getBoundingClientRect();
+    return primary.top > innerHeight * 0.7 && primary.height >= 44 &&
+      alternate.top >= primary.bottom && alternate.height >= 44 &&
+      alternate.bottom <= innerHeight - 24 && brand.bottom < primary.top - 48;
+  })()`, "The welcome should separate the brand from two stacked bottom actions");
   await screenshot("small-first-connection", 320, 640, true);
+  await check(`(() => {
+    const summary = document.querySelector('#connection-setup > summary');
+    return summary.getBoundingClientRect().bottom <= innerHeight &&
+      document.documentElement.scrollWidth === innerWidth &&
+      !document.querySelector('#connection-url').checkVisibility();
+  })()`, "The first-run actions overflow a small screen or show the URL form");
   await command("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] });
   await screenshot("dark-first-connection", 390, 844, true);
   await check("getComputedStyle(document.body).backgroundColor === 'rgb(16, 17, 19)'",
@@ -260,10 +280,22 @@ try {
   await check("document.querySelector('#connection-setup > summary').textContent === '別のTakosumiでログイン'",
     "The other Takosumi option is not presented as a sign-in");
   await evaluate("document.querySelector('#connection-setup > summary').click()");
-  await check("document.querySelector('#connection-setup').open", "The custom connection form did not open");
+  await check("document.querySelector('#connection-setup').open && document.querySelector('.web-legacy summary').checkVisibility()",
+    "The alternate and legacy sign-in options are not accessible after expanding");
+  await check(`!(${officialButton}).checkVisibility() &&
+    !document.querySelector('.web-heading').checkVisibility() &&
+    document.activeElement === document.querySelector('.web-alternate-title')`,
+    "The alternate sign-in should replace the welcome and receive focus without opening the keyboard");
+  await screenshot("mobile-custom-sign-in", 390, 844, true);
   await screenshot("landscape-custom-sign-in", 640, 320, true);
-  await check("document.querySelector('.web-heading').getBoundingClientRect().top >= 0",
-    "An expanded sign-in form pushes the heading above the scrollable viewport");
+  await check("document.querySelector('.web-sign-in-back').getBoundingClientRect().top >= 0",
+    "The alternate sign-in back action is clipped in landscape");
+  await evaluate("document.querySelector('.web-sign-in-back').click()");
+  await check(`(${officialButton}).checkVisibility() && !document.querySelector('#connection-setup').open &&
+    document.activeElement === document.querySelector('#connection-setup > summary') &&
+    resetFixture.snapshot().saved === null && resetFixture.snapshot().opened.length === 0`,
+    "Back should restore the welcome and focus without saving or opening a connection");
+  await evaluate("document.querySelector('#connection-setup > summary').click()");
   await evaluate(`(() => {
     const field = document.querySelector('#connection-url');
     field.value = 'https://self-hosted.example';

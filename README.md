@@ -1,11 +1,11 @@
 # Takosumi Mobile
 
 The Tauri Takosumi client for Android, iOS, Windows, macOS and Linux. A fresh
-launch offers sign-in at app.takosumi.com or a separate option to log in on
-another Takosumi site. Each site serves its own sign-in, home and apps.
-On the sign-in screen, the last opened connection offers
-to continue in the same profile. Removal and local site data controls are
-under each connection's settings.
+launch shows **ログイン** for app.takosumi.com. **別のTakosumiでログイン**
+opens a separate screen for entering a site URL. Each site serves its own sign-in, home and apps.
+On the sign-in screen, saved connections appear as one list. The last opened
+connection offers to continue in the same profile. Use **ログイン先を管理** to
+show each connection's removal and local site data controls.
 The previous iOS/Android client and its saved credentials remain available
 through an explicit choice.
 
@@ -36,7 +36,7 @@ bunx tauri dev
 bunx tauri build --debug --no-bundle
 ```
 
-On Android/iOS, **以前のモバイル版を使っていた方 → 保存済みログインを開く**
+On Android/iOS, **別のTakosumiでログイン → 以前のモバイル版 → 保存済みログインを開く**
 opens the preserved mobile client. Its **新しいTakosumiホームへ** link returns
 to the shared Web home, including before signing in. This explicit choice is
 remembered separately when preferences are available. Switching reloads the

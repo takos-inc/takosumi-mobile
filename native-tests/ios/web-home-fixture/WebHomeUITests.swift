@@ -244,7 +244,7 @@ final class WebHomeUITests: XCTestCase {
 
         // Both native screens are closed. The actual shared confirmation must
         // name Work before any deletion is authorized, preserving Personal.
-        let settings = disclosure("Workの設定")
+        manageConnectionsIfCollapsed(); let settings = disclosure("Workの設定")
         settings.tap()
         let clear = app.buttons["保存データを消去…"].firstMatch
         XCTAssertTrue(clear.waitForExistence(timeout: 15))
@@ -307,5 +307,11 @@ final class WebHomeUITests: XCTestCase {
             return draft.exists
         }, object: nil)
         return XCTWaiter.wait(for: [ready], timeout: 15) == .completed
+    }
+
+    private func manageConnectionsIfCollapsed() {
+        let toggle = app.webViews.buttons.matching(identifier: "connection-management-toggle").firstMatch
+        guard toggle.waitForExistence(timeout: 10) else { return }
+        if toggle.value as? String != "true" { toggle.tap() }
     }
 }
