@@ -42,6 +42,8 @@ export function WebHome(props: {
   const [answering, setAnswering] = createSignal<string>();
   let setupDetails: HTMLDetailsElement | undefined;
   let alternateHeading: HTMLHeadingElement | undefined;
+  let managementHeading: HTMLHeadingElement | undefined;
+  let managementButton: HTMLButtonElement | undefined;
   let permissionRevision = 0;
   createEffect(() => {
     const prompts = props.permissionPrompts;
@@ -100,6 +102,14 @@ export function WebHome(props: {
   }
 
   const firstSignIn = () => connectionsLoaded && connections().length === 0;
+  const singleSignIn = () => !managing() && connections().length === 1;
+
+  function showManagement(open: boolean) {
+    if (locked()) return;
+    if (!open && setupDetails) setupDetails.open = false;
+    setManaging(open);
+    queueMicrotask(() => (open ? managementHeading : managementButton)?.focus());
+  }
 
   function closeAlternateSignIn() {
     if (!setupDetails || locked()) return;
@@ -129,6 +139,7 @@ export function WebHome(props: {
 
   async function open(connection: WebConnection) {
     if (locked()) return;
+    if (setupDetails) setupDetails.open = false;
     setManaging(false);
     setError("");
     setStatus("");
@@ -239,11 +250,22 @@ export function WebHome(props: {
     <main class="web-home" classList={{
       "web-landing": connectionsLoaded,
       "web-sign-in": firstSignIn(),
+      "web-single-sign-in": singleSignIn(),
+      "web-managing": managing(),
     }}>
-      <header class="web-heading">
-        <img class="web-mark" src="/brand/takosumi.png" width="64" height="64" alt="" />
-        <h1>Takosumi</h1>
-      </header>
+      <Show when={managing()} fallback={
+        <header class="web-heading">
+          <img class="web-mark" src="/brand/takosumi.png" width="64" height="64" alt="" />
+          <h1>Takosumi</h1>
+        </header>
+      }>
+        <header class="web-management-heading">
+          <button class="web-sign-in-back" type="button" disabled={locked()} onClick={() => showManagement(false)}>
+            戻る
+          </button>
+          <h1 tabIndex={-1} ref={(element) => { managementHeading = element; }}>ログイン先</h1>
+        </header>
+      </Show>
       <section class="web-entry" aria-label="ログイン先">
         <Show when={connections().length}>
           <ul class="web-connections">
@@ -252,11 +274,15 @@ export function WebHome(props: {
                 <button class="web-connection" type="button" disabled={locked()}
                   classList={{ "web-recent": lastOpened() === connectionKey(connection) }}
                   onClick={() => void open(connection)}>
-                  <strong>{connection.name}</strong>
-                  <span>{connection.origin}</span>
-                  <small classList={{ "web-sr-only": opening() !== connectionKey(connection) && lastOpened() !== connectionKey(connection) }}>
+                  <strong classList={{ "web-sr-only": singleSignIn() && connection.name === "Takosumi" &&
+                    connection.origin === OFFICIAL_TAKOSUMI_ORIGIN }}>{connection.name}</strong>
+                  <span classList={{ "web-sr-only": singleSignIn() && connection.origin === OFFICIAL_TAKOSUMI_ORIGIN }}>
+                    {connection.origin}
+                  </span>
+                  <small classList={{ "web-sr-only": !singleSignIn() && opening() !== connectionKey(connection) &&
+                    lastOpened() !== connectionKey(connection) }}>
                     {opening() === connectionKey(connection) ? "開いています…" :
-                      lastOpened() === connectionKey(connection) ? "前の画面へ戻る" : "開く"}
+                      singleSignIn() ? "続ける" : lastOpened() === connectionKey(connection) ? "前の画面へ戻る" : "開く"}
                   </small>
                 </button>
                 <Show when={managing()}>
@@ -270,7 +296,7 @@ export function WebHome(props: {
                         const key = connectionKey(connection);
                         if (!save(connections().filter((item) => connectionKey(item) !== key))) return;
                         if (lastOpened() === key) rememberLastOpened();
-                        if (!connections().length) setManaging(false);
+                        if (!connections().length) showManagement(false);
                       }}>
                       接続先から外す
                     </button>
@@ -304,7 +330,8 @@ export function WebHome(props: {
             ログイン
           </button>
         </Show>
-        <details class="web-setup" id="connection-setup" ref={(element) => { setupDetails = element; }}
+        <details class="web-setup" id="connection-setup" hidden={connections().length > 0 && !managing()}
+          ref={(element) => { setupDetails = element; }}
           onToggle={(event) => {
             if (event.currentTarget.open && firstSignIn()) alternateHeading?.focus();
           }}>
@@ -340,9 +367,9 @@ export function WebHome(props: {
             </details>
           </Show>
         </details>
-        <Show when={connections().length}>
-          <button class="web-manage" id="connection-management-toggle" type="button"
-            aria-expanded={managing()} disabled={locked()} onClick={() => setManaging(!managing())}>
+        <Show when={connections().length > 0 && !managing()}>
+          <button class="web-manage" id="connection-management-toggle" type="button" disabled={locked()}
+            ref={(element) => { managementButton = element; }} onClick={() => showManagement(true)}>
             ログイン先を管理
           </button>
         </Show>

@@ -83,6 +83,7 @@ final class WebHomeUITests: XCTestCase {
     }
 
     private func addConnection(_ name: String, savedConnections: Bool = false) {
+        if savedConnections { openConnectionManagement() }
         let summary = disclosure(savedConnections ? "ログイン先を追加" : "別のTakosumiでログイン")
         summary.tap()
         let nameInput = app.webViews.textFields.matching(NSPredicate(format: "placeholderValue == %@", "自分のTakosumi")).firstMatch
@@ -244,7 +245,7 @@ final class WebHomeUITests: XCTestCase {
 
         // Both native screens are closed. The actual shared confirmation must
         // name Work before any deletion is authorized, preserving Personal.
-        manageConnectionsIfCollapsed(); let settings = disclosure("Workの設定")
+        openConnectionManagement(); let settings = disclosure("Workの設定")
         settings.tap()
         let clear = app.buttons["保存データを消去…"].firstMatch
         XCTAssertTrue(clear.waitForExistence(timeout: 15))
@@ -309,9 +310,9 @@ final class WebHomeUITests: XCTestCase {
         return XCTWaiter.wait(for: [ready], timeout: 15) == .completed
     }
 
-    private func manageConnectionsIfCollapsed() {
-        let toggle = app.webViews.buttons.matching(identifier: "connection-management-toggle").firstMatch
-        guard toggle.waitForExistence(timeout: 10) else { return }
-        if toggle.value as? String != "true" { toggle.tap() }
+    private func openConnectionManagement() {
+        let toggle = app.webViews.buttons["ログイン先を管理"].firstMatch
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10))
+        toggle.tap()
     }
 }

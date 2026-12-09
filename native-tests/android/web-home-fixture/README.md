@@ -28,7 +28,7 @@ retain the enabled, visible connection button; WebView combines its name,
 origin and hint into one label, with no separate `Work` node. The driver now
 finds package-scoped, enabled/clickable visible buttons and matches the exact
 name and complete origin in text or description. Only the current `開く` or
-`前の画面へ戻る` hint may follow. One unique button is clicked once; multiple
+`続ける` or `前の画面へ戻る` hint may follow. One unique button is clicked once; multiple
 matches fail and the existing 15-second lookup deadline remains.
 The actual matcher also runs in the Android-SDK-free Python controls using
 an existing JDK17+: merged/newline labels pass, while name/port prefixes,

@@ -17,6 +17,7 @@ public final class ConnectionLabelTest {
     public static void main(String[] args) {
         String origin = "https://127.0.0.1:41963";
         check(true, "Work " + origin + " 前の画面へ戻る", "Work", origin);
+        check(true, "Work " + origin + " 続ける", "Work", origin);
         check(true, "Work " + origin + " 開く", "Work", origin);
         check(true, "Work\n" + origin + "\n前の画面へ戻る", "Work", origin);
         check(true, "Work " + origin, "Work", origin);

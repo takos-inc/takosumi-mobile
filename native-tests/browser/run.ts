@@ -72,8 +72,7 @@ async function click(row: string, label: string) {
 }
 async function showSettings(name: string) {
   await evaluate(`(() => {
-    const toggle = document.querySelector('#connection-management-toggle');
-    if (toggle.getAttribute('aria-expanded') !== 'true') toggle.click();
+    document.querySelector('#connection-management-toggle')?.click();
     [...document.querySelectorAll('.web-settings > summary')]
       .find(summary => summary.getAttribute('aria-label') === ${JSON.stringify(`${name}の設定`)})
       .click();
@@ -146,7 +145,7 @@ try {
   await navigateFixture(fixtureUrl, 3);
   await check(`!(${officialButton})`, "Returning profiles were replaced by the first-run choice");
   const initial = await evaluate("resetFixture.snapshot().saved");
-  await check("!document.querySelector('.web-settings') && document.querySelector('#connection-management-toggle').getAttribute('aria-expanded') === 'false'",
+  await check("!document.querySelector('.web-settings') && document.querySelector('#connection-setup').hidden && !!document.querySelector('#connection-management-toggle')",
     "Management actions are exposed by default");
   await check("typeof window.__TAURI_INTERNALS__ === 'undefined'", "Fixture unexpectedly received native IPC");
   await screenshot("mobile-saved-sign-in", 390, 844, true);
@@ -241,10 +240,10 @@ try {
     const primary = (${officialButton}).getBoundingClientRect();
     const alternate = document.querySelector('#connection-setup > summary').getBoundingClientRect();
     const brand = document.querySelector('.web-heading h1').getBoundingClientRect();
-    return primary.top > innerHeight * 0.7 && primary.height >= 44 &&
-      alternate.top >= primary.bottom && alternate.height >= 44 &&
-      alternate.bottom <= innerHeight - 24 && brand.bottom < primary.top - 48;
-  })()`, "The welcome should separate the brand from two stacked bottom actions");
+    return primary.height >= 44 && alternate.top >= primary.bottom && alternate.height >= 44 &&
+      alternate.bottom <= innerHeight - 24 && primary.top - brand.bottom >= 24 &&
+      primary.top - brand.bottom <= 40;
+  })()`, "The welcome should group its two actions directly below the brand");
   await screenshot("small-first-connection", 320, 640, true);
   await check(`(() => {
     const summary = document.querySelector('#connection-setup > summary');
@@ -254,7 +253,7 @@ try {
   })()`, "The first-run actions overflow a small screen or show the URL form");
   await command("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] });
   await screenshot("dark-first-connection", 390, 844, true);
-  await check("getComputedStyle(document.body).backgroundColor === 'rgb(16, 17, 19)'",
+  await check("getComputedStyle(document.body).backgroundColor === 'rgb(18, 19, 22)'",
     "Sign-in did not follow the device's dark appearance");
   await command("Emulation.setEmulatedMedia", { features: [] });
   await evaluate(`(() => { const button = ${officialButton}; button.click(); button.click(); })()`);
@@ -265,17 +264,30 @@ try {
   assert.equal(official.saved[0].origin, "https://app.takosumi.com");
   assert.equal((await evaluate("resetFixture.openRequests()"))[0].url, "https://app.takosumi.com/");
   await navigateFixture(`${emptyUrl}&reopen`, 1);
-  await check("document.querySelector('.web-recent').textContent.includes('前の画面へ戻る') && resetFixture.snapshot().opened.length === 0",
+  await check("document.querySelector('.web-recent small').textContent === '続ける' && resetFixture.snapshot().opened.length === 0",
     "A fresh shell should offer the last profile without opening it over a pending navigation");
   await screenshot("mobile-returning-sign-in", 390, 844, true);
   await check(`(() => {
     const resume = document.querySelector('.web-recent');
-    const button = resume.getBoundingClientRect();
+    const button = resume.querySelector('small');
     const brand = document.querySelector('.web-heading h1').getBoundingClientRect();
-    return button.top > innerHeight * 0.65 && brand.bottom < button.top - 48 &&
-      getComputedStyle(resume).backgroundColor === 'rgb(200, 56, 49)' &&
-      document.querySelector('#connection-management-toggle').getBoundingClientRect().bottom <= innerHeight - 24;
-  })()`, "The saved-profile launcher should use the same welcome layout and foreground resuming the saved site");
+    const gap = button.getBoundingClientRect().top - brand.bottom;
+    return gap >= 24 && gap <= 48 &&
+      getComputedStyle(button).backgroundColor === 'rgb(200, 56, 49)' &&
+      resume.querySelector('strong').classList.contains('web-sr-only') &&
+      resume.querySelector('span').classList.contains('web-sr-only') &&
+      document.querySelector('#connection-setup').hidden;
+  })()`, "The single official profile should show one compact action without duplicating the brand or exposing setup");
+  await evaluate("document.querySelector('#connection-management-toggle').click()");
+  await check(`document.activeElement === document.querySelector('.web-management-heading h1') &&
+    !document.querySelector('#connection-setup').hidden &&
+    document.querySelector('.web-settings summary').getAttribute('aria-label') === 'Takosumiの設定'`,
+    "Opening management should focus its heading and reveal setup and settings");
+  await screenshot("mobile-login-management", 390, 844, true);
+  await evaluate("document.querySelector('.web-management-heading button').click()");
+  await check(`document.activeElement === document.querySelector('#connection-management-toggle') &&
+    document.querySelector('#connection-setup').hidden && !document.querySelector('.web-settings') &&
+    resetFixture.snapshot().opened.length === 0`, "Back should restore the launcher and focus without opening a profile");
   await evaluate("document.querySelector('.web-recent').click()");
   const reopened = (await evaluate("resetFixture.openRequests()"))[0];
   assert.equal(reopened.profile, official.saved[0].profile);

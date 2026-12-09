@@ -10,7 +10,7 @@ final class ConnectionLabel {
     static boolean matches(String label, String name, String origin) {
         if (label == null || name.isEmpty() || origin.isEmpty()) return false;
         String value = Pattern.quote(name) + "\\s+" + Pattern.quote(origin)
-            + "(?:\\s+(?:開く|前の画面へ戻る))?";
+            + "(?:\\s+(?:開く|続ける|前の画面へ戻る))?";
         return Pattern.compile(value).matcher(label).matches();
     }
 

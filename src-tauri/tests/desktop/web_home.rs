@@ -324,6 +324,8 @@ async fn add(shell: &WebView, origin: &str, name: &str) -> Result<()> {
         const summary = setup?.querySelector('summary');
         const expected = document.querySelectorAll('.web-connection').length ? 'ログイン先を追加' : '別のTakosumiでログイン';
         if (!setup || !summary || summary.textContent.trim() !== expected) throw Error('Expected connection setup disclosure');
+        if (setup.hidden) document.querySelector('#connection-management-toggle')?.click();
+        if (setup.hidden) throw Error('Connection management did not open');
         if (!setup.open) summary.click();
         if (!setup.open) throw Error('Connection setup did not open');
         const url = document.querySelector('#connection-url');
@@ -362,7 +364,7 @@ async fn clear_work_profile(
     assert_js(shell, "[...document.querySelectorAll('.web-connection')].find(b => b.querySelector('strong').textContent === 'Work').querySelector('small').textContent === '前の画面へ戻る'", "Work has a previous-page indicator before reset").await?;
     menu(work, "接続先を切り替える").await?;
     focused(main).await?;
-    action(shell, "(() => { const management=document.querySelector('#connection-management-toggle'); if (!management) throw Error('Connection management toggle missing'); if (management.getAttribute('aria-expanded') !== 'true') management.click(); if (management.getAttribute('aria-expanded') !== 'true') throw Error('Connection management did not open'); })()").await?;
+    action(shell, "(() => { document.querySelector('#connection-management-toggle')?.click(); })()").await?;
     ready(shell, "(() => { const b=[...document.querySelectorAll('.web-connections li')].find(row => row.querySelector('strong')?.textContent === 'Work')?.querySelectorAll('button'); return b?.length === 3 && !b[2].disabled; })()").await?;
     action(shell, "(() => { const row=[...document.querySelectorAll('.web-connections li')].find(row => row.querySelector('.web-connection strong')?.textContent === 'Work'); const settings=row?.querySelector('details.web-settings'); const summary=settings?.querySelector('summary'); if (!settings || summary?.getAttribute('aria-label') !== 'Workの設定') throw Error('Expected Work settings disclosure'); if (!settings.open) summary.click(); if (!settings.open) throw Error('Work settings did not open'); const clear=[...settings.querySelectorAll('button')].find(button => button.textContent.trim() === '保存データを消去…' && !button.disabled); if (!clear) throw Error('Enabled clear command required'); clear.click(); })()").await?;
     ready(shell, "document.querySelector('.web-clear')").await?;

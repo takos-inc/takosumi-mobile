@@ -3,9 +3,9 @@
 The Tauri Takosumi client for Android, iOS, Windows, macOS and Linux. A fresh
 launch shows **ログイン** for app.takosumi.com. **別のTakosumiでログイン**
 opens a separate screen for entering a site URL. Each site serves its own sign-in, home and apps.
-On the sign-in screen, saved connections appear as one list. The last opened
-connection offers to continue in the same profile. Use **ログイン先を管理** to
-show each connection's removal and local site data controls.
+With one saved connection, **続ける** opens that profile. With several, choose a
+connection from the list. Use **ログイン先を管理** to add or remove connections
+and access their local site data controls.
 The previous iOS/Android client and its saved credentials remain available
 through an explicit choice.
 

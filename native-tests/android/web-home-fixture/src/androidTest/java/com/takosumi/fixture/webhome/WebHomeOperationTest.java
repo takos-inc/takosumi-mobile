@@ -274,10 +274,13 @@ public final class WebHomeOperationTest {
     }
     private void menu(String text) { nativeButton("メニュー"); click(text); }
     private void systemBack() { assertTrue("Android system Back was not delivered", device.pressBack()); }
-    private void picker() { menu("接続先を切り替える"); expect("ログイン先を追加"); }
+    private void picker() { menu("接続先を切り替える"); expect("ログイン先を管理"); }
 
     private void revealConnectionForm(String summary) {
         if (device.findObject(By.text("保存して開く").pkg(TARGET)) != null) return;
+        if ("ログイン先を追加".equals(summary) && !device.hasObject(By.text(summary).pkg(TARGET))) {
+            click("ログイン先を管理");
+        }
         click(summary);
     }
 
@@ -713,7 +716,7 @@ public final class WebHomeOperationTest {
         try {
             launch(trace);
             coldHeadingTrace = trace;
-            expect("ログイン先を追加");
+            expect("ログイン先を管理");
             headingReady = true;
         } finally {
             coldHeadingTrace = null;
@@ -729,7 +732,7 @@ public final class WebHomeOperationTest {
         // Android removes this profile's Recents task. The ordinary App icon
         // may be used to return to the connection picker, independent of the
         // platform's choice of the next foreground Recents task.
-        launch(); expect("ログイン先を追加");
+        launch(); expect("ログイン先を管理");
     }
 
     @Test public void wholeAppConnectionsWebHomeAndResumeStayProfileBound() throws Exception {
@@ -758,7 +761,7 @@ public final class WebHomeOperationTest {
         String warm = document(), warmPid = pid();
         assertFalse(warmPid.isEmpty());
         picker(); reopen("Work"); draft("work-draft", "Work"); assertEquals(warm, document());
-        device.pressHome(); launch(); expect("ログイン先を追加"); reopen("Work");
+        device.pressHome(); launch(); expect("ログイン先を管理"); reopen("Work");
         draft("work-draft", "Work"); assertEquals(warmPid, pid()); assertEquals(warm, document());
         cases.put("warm-document-retained");
         picker(); add("Personal"); click("Sign in Personal"); expect("Fixture home Personal");
