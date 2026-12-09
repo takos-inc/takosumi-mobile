@@ -359,7 +359,7 @@ async fn clear_work_profile(
     click_connection(shell, "Work").await?;
     focused(work).await?;
     ready(shell, "!document.querySelector('.web-connection:disabled')").await?;
-    assert_js(shell, "[...document.querySelectorAll('.web-connection')].find(b => b.querySelector('strong').textContent === 'Work').querySelector('small').textContent === '前の画面へ戻る →'", "Work has a previous-page indicator before reset").await?;
+    assert_js(shell, "[...document.querySelectorAll('.web-connection')].find(b => b.querySelector('strong').textContent === 'Work').querySelector('small').textContent === '前の画面へ戻る'", "Work has a previous-page indicator before reset").await?;
     menu(work, "接続先を切り替える").await?;
     focused(main).await?;
     ready(shell, "(() => { const b=[...document.querySelectorAll('.web-connections li')].find(row => row.querySelector('strong')?.textContent === 'Work')?.querySelectorAll('button'); return b?.length === 3 && !b[2].disabled; })()").await?;
@@ -401,7 +401,7 @@ async fn clear_work_profile(
     if eval(shell, "localStorage.getItem('takosumi.web-connections.v2')").await? != connections {
         return Err("Native clear changed connection preferences".into());
     }
-    assert_js(shell, "[...document.querySelectorAll('.web-connection')].find(b => b.querySelector('strong').textContent === 'Work').querySelector('small').textContent === '開く →'", "successful native clear resets the previous-page indicator").await?;
+    assert_js(shell, "[...document.querySelectorAll('.web-connection')].find(b => b.querySelector('strong').textContent === 'Work').querySelector('small').textContent === '開く'", "successful native clear resets the previous-page indicator").await?;
 
     let mut closing = vec![personal.clone()];
     if !reset_restart() {
@@ -520,7 +520,7 @@ async fn after_reset_flow(
     }
     let expected: Value = serde_json::from_str(&expected).map_err(|e| format!("invalid fixture expectation: {e}"))?;
     assert_js(shell, "(() => { const c=JSON.parse(localStorage.getItem('takosumi.web-connections.v2')); return c.length === 2 && c[0].name === 'Work' && c[1].name === 'Personal' && c[0].profile !== c[1].profile && c.every(x => x.profile !== 'shared'); })()", "connection preferences survive the post-reset App restart").await?;
-    assert_js(shell, "[...document.querySelectorAll('.web-connection')].find(b => b.querySelector('strong').textContent === 'Work').querySelector('small').textContent === '開く →'", "cleared Work has no previous-page indicator after App restart").await?;
+    assert_js(shell, "[...document.querySelectorAll('.web-connection')].find(b => b.querySelector('strong').textContent === 'Work').querySelector('small').textContent === '開く'", "cleared Work has no previous-page indicator after App restart").await?;
     click_connection(shell, "Work").await?;
     let work = remote(app, None).await?;
     let cleared = view(&work)?;
