@@ -108,6 +108,16 @@ picker pause/stop does not cancel selection. The existing content-provider URI
 filter remains in force. Controller tests cover this result binding; native
 picker UI, upload completion and device recreation need separate runtime proof.
 
+### iOS shortcut qualification
+
+On an iOS 17+ Debug build, save an installed app from its Takosumi page,
+then choose it in the Shortcuts action “Open Takosumi App”. Shortcuts offers
+“Add to Home Screen”, including a choice of icon. Use the resulting item to
+check both a cold start and an already-open Takosumi session. The action
+passes an opaque saved identifier. The WebView opens the current app screen
+using the saved connection's profile. This flow needs device verification
+before it is enabled in Release builds.
+
 ### iOS Web-home downloads
 
 Web homes use the original WKDownload for explicit download actions and

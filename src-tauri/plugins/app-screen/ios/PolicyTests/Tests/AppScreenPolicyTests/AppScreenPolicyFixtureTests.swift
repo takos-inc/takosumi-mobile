@@ -157,6 +157,79 @@ final class AppScreenPolicyFixtureTests: XCTestCase {
         }
     }
 
+    func testHomeShortcutEnrollmentRequiresExactCommittedAppAndSafeScalars() {
+        let home = "https://sumi.example/"
+        let page = "https://sumi.example/apps/capsule_1"
+        let link = "takosumi://pin-app?capsule=capsule_1&screen=screen-2&name=Tasks"
+        let accepted = AppScreenPolicy.homeShortcutEnrollment(link, committedPage: page, homeRoot: home)
+        XCTAssertEqual(accepted?.capsule, "capsule_1")
+        XCTAssertEqual(accepted?.screen, "screen-2")
+        XCTAssertEqual(accepted?.name, "Tasks")
+        XCTAssertEqual(AppScreenPolicy.homeShortcutEnrollment(
+            "takosumi://pin-app?capsule=capsule_1&screen=ui:main&name=Tasks",
+            committedPage: page, homeRoot: home)?.screen, "ui:main")
+        XCTAssertEqual(AppScreenPolicy.homeShortcutEnrollment(
+            link + "&icon=https%3A%2F%2Fsumi.example%2Ficon.png",
+            committedPage: page, homeRoot: home)?.screen, "screen-2")
+        for rejected in [
+            link + "&url=https%3A%2F%2Fevil.example%2F",
+            link + "&icon=" + String(repeating: "x", count: 16_385),
+            link + "&screen=other",
+            "takosumi://pin-app?capsule=other&screen=screen-2&name=Tasks",
+            "takosumi://pin-app?capsule=capsule_1&screen=..%2Fother&name=Tasks",
+            "takosumi://pin-app?capsule=capsule_1&screen=screen-2&name=Tasks%0Ahidden",
+            "takosumi://pin-app/other?capsule=capsule_1&screen=screen-2&name=Tasks",
+            "takosumi://pin-app?capsule=capsule_1&screen=screen-2&name=Tasks#fragment",
+        ] {
+            XCTAssertNil(AppScreenPolicy.homeShortcutEnrollment(rejected, committedPage: page, homeRoot: home), rejected)
+        }
+        for rejectedPage in [
+            "https://other.example/apps/capsule_1",
+            "https://sumi.example/apps/other",
+            page + "?token=secret",
+            page + "#fragment",
+            "https://sumi.example/apps/capsule_1/extra",
+            "https://sumi.example/apps/capsule_1/",
+            "https://sumi.example/apps//capsule_1",
+        ] {
+            XCTAssertNil(AppScreenPolicy.homeShortcutEnrollment(link, committedPage: rejectedPage, homeRoot: home), rejectedPage)
+        }
+        XCTAssertNil(AppScreenPolicy.homeShortcutEnrollment(link, committedPage: page,
+                                                            homeRoot: "https://other.example/"))
+    }
+
+    func testHomeShortcutPendingKeyIsOneShotAndKeepsOriginalProfile() throws {
+        let defaults = UserDefaults.standard
+        let oldRecords = defaults.data(forKey: AppScreenHomeShortcutStore.recordsKey)
+        let oldPending = defaults.object(forKey: AppScreenHomeShortcutStore.pendingKey)
+        defer {
+            defaults.set(oldRecords, forKey: AppScreenHomeShortcutStore.recordsKey)
+            defaults.set(oldPending, forKey: AppScreenHomeShortcutStore.pendingKey)
+        }
+        defaults.removeObject(forKey: AppScreenHomeShortcutStore.recordsKey)
+        defaults.removeObject(forKey: AppScreenHomeShortcutStore.pendingKey)
+        let profile = "11111111-1111-4111-8111-111111111111"
+        let root = "https://sumi.example/"
+        let key = try XCTUnwrap(AppScreenPolicy.webHomeKey(root, profile: profile))
+        let saved = try XCTUnwrap(AppScreenHomeShortcutStore.enroll(
+            root: root, key: key, profile: profile,
+            capsule: "capsule_1", screen: "ui:main", name: "R&D"))
+        XCTAssertEqual(saved.launchURL?.absoluteString, "https://sumi.example/apps/capsule_1?launch=ui:main")
+        XCTAssertEqual(AppScreenHomeShortcutStore.enroll(root: root, key: key, profile: profile,
+            capsule: "capsule_1", screen: "ui:main", name: "Tasks")?.id, saved.id)
+        defaults.set(["id": saved.id, "at": Date().timeIntervalSince1970],
+                     forKey: AppScreenHomeShortcutStore.pendingKey)
+        let pending = try XCTUnwrap(AppScreenHomeShortcutStore.takePending())
+        XCTAssertEqual(pending.key, key)
+        XCTAssertEqual(pending.profile, profile)
+        XCTAssertNil(AppScreenHomeShortcutStore.takePending())
+        defaults.set(["id": saved.id, "at": Date().timeIntervalSince1970 - 120],
+                     forKey: AppScreenHomeShortcutStore.pendingKey)
+        XCTAssertNil(AppScreenHomeShortcutStore.takePending())
+        AppScreenHomeShortcutStore.remove(profile: profile, key: key)
+        XCTAssertNil(AppScreenHomeShortcutStore.find(saved.id))
+    }
+
     private func fixture(_ name: String) throws -> [String: Any] {
         // Tests/AppScreenPolicyTests/<file> → the plugin root.
         var directory = URL(fileURLWithPath: #filePath)

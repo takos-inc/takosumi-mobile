@@ -361,6 +361,47 @@ enum AppScreenPolicy {
         return raw == origin + "/"
     }
 
+    /// Accept only a shortcut request for the app whose canonical management
+    /// page is already committed in this Web home's own origin.
+    /// These are identifiers and a display name, never a launch URL or token.
+    static func homeShortcutEnrollment(
+        _ raw: String, committedPage: String, homeRoot: String
+    ) -> (capsule: String, screen: String, name: String)? {
+        guard isWebHomeURL(homeRoot), let homeOrigin = origin(of: homeRoot),
+              isLaunchable(committedPage), origin(of: committedPage) == homeOrigin,
+              !committedPage.contains("?"), !committedPage.contains("#"),
+              let page = URLComponents(string: committedPage),
+              let link = URLComponents(string: raw),
+              link.scheme == "takosumi", link.host == "pin-app", link.port == nil,
+              link.user == nil, link.password == nil, link.percentEncodedPath.isEmpty,
+              link.percentEncodedFragment == nil,
+              let query = link.queryItems, (3...4).contains(query.count) else { return nil }
+        guard let capsule = query.first(where: { $0.name == "capsule" })?.value,
+              let screen = query.first(where: { $0.name == "screen" })?.value,
+              let name = query.first(where: { $0.name == "name" })?.value,
+              Set(query.map(\.name)) == (query.count == 3 ?
+                  Set(["capsule", "screen", "name"]) : Set(["capsule", "screen", "name", "icon"])),
+              (query.first(where: { $0.name == "icon" })?.value?.utf8.count ?? 0) <= 16_384,
+              isShortcutIdentifier(capsule), isShortcutIdentifier(screen, screen: true),
+              page.percentEncodedPath == "/apps/\(capsule)", isShortcutName(name) else { return nil }
+        return (capsule, screen, name.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    private static func isShortcutIdentifier(_ value: String, screen: Bool = false) -> Bool {
+        (1...128).contains(value.utf8.count) && value.unicodeScalars.allSatisfy {
+            $0.isASCII && (CharacterSet.alphanumerics.contains($0) || $0 == "-" || $0 == "_" ||
+                           (screen && ($0 == "." || $0 == ":")))
+        }
+    }
+
+    private static func isShortcutName(_ raw: String) -> Bool {
+        let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !name.isEmpty && name.unicodeScalars.count <= 80 &&
+            !name.unicodeScalars.contains { scalar in
+                CharacterSet.controlCharacters.contains(scalar) || scalar.properties.generalCategory == .format
+            }
+    }
+
     static func isInScreen(_ rawUrl: String, origins: AppScreenOrigins?) -> Bool {
         isLaunchable(rawUrl) && decide(rawUrl, mainFrame: true, origins: origins) == .inApp
     }
