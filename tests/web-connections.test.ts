@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { CONNECTIONS_KEY, LEGACY_CONNECTIONS_KEY, connectionKey, connectionOrigin, decodeConnections,
-  isWebProfile, loadWebConnections, newWebConnection, newWebProfile, webConnection, webHomeRequest, webClientSelected } from "../src/web-connections.ts";
+  isWebProfile, loadWebConnections, newWebConnection, newWebProfile, webConnection, webHomeRequest, selectTakosumiEntry } from "../src/web-connections.ts";
 import profileCases from "../src-tauri/plugins/app-screen/profile-cases.json";
 
 const firstProfile = "11111111-1111-4111-8111-111111111111";
@@ -11,21 +11,34 @@ describe("Web connection preferences", () => {
     const saved = new Map<string, string>();
     const storage = { getItem: (key: string) => saved.get(key) ?? null,
       setItem: (key: string, value: string) => { saved.set(key, value); } };
-    expect(webClientSelected("", storage)).toBe(true);
-    expect(webClientSelected("?web-client=1", storage)).toBe(true);
-    expect(webClientSelected("", storage)).toBe(true);
-    expect(webClientSelected("?web-client=0", storage)).toBe(false);
-    expect(webClientSelected("", storage)).toBe(false);
+    expect(selectTakosumiEntry("", storage)).toBe("web");
+    expect(selectTakosumiEntry("?web-client=1", storage)).toBe("web");
+    expect(selectTakosumiEntry("", storage)).toBe("web");
+    expect(selectTakosumiEntry("?web-client=0", storage)).toBe("legacy");
+    expect(selectTakosumiEntry("", storage)).toBe("legacy");
   });
 
   test("starts on Web home without storage, while an explicit legacy choice still takes effect", () => {
     const blocked = { getItem: () => { throw new Error("blocked"); },
       setItem: () => { throw new Error("blocked"); } };
     for (const storage of [undefined, blocked]) {
-      expect(webClientSelected("", storage)).toBe(true);
-      expect(webClientSelected("?web-client=0", storage)).toBe(false);
-      expect(webClientSelected("?web-client=1", storage)).toBe(true);
+      expect(selectTakosumiEntry("", storage)).toBe("web");
+      expect(selectTakosumiEntry("?web-client=0", storage)).toBe("legacy");
+      expect(selectTakosumiEntry("?web-client=1", storage)).toBe("web");
     }
+  });
+
+  test("keeps the Android launcher choice separate from Web profiles and legacy mode", () => {
+    const values = new Map([[CONNECTIONS_KEY, "saved profiles"]]);
+    const storage = { getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => { values.set(key, value); } };
+    expect(selectTakosumiEntry("?web-client=app", storage)).toBe("web");
+    expect(selectTakosumiEntry("?web-client=app", storage, true)).toBe("app-home");
+    expect(selectTakosumiEntry("", storage, true)).toBe("app-home");
+    expect(selectTakosumiEntry("", storage)).toBe("web");
+    expect(selectTakosumiEntry("?web-client=1", storage, true)).toBe("web");
+    expect(selectTakosumiEntry("", storage, true)).toBe("web");
+    expect(values.get(CONNECTIONS_KEY)).toBe("saved profiles");
   });
 
   test("allocates v4 profiles using secure random values without requiring randomUUID", () => {

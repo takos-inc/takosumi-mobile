@@ -1,6 +1,6 @@
 import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
 import {
-  CONNECTIONS_KEY, connectionKey, loadWebConnections, newWebConnection, type WebConnection,
+  CONNECTIONS_KEY, OFFICIAL_TAKOSUMI_ORIGIN, connectionKey, loadWebConnections, newWebConnection, type WebConnection,
 } from "./web-connections.ts";
 import { BrowserRecoveryRequired } from "./web-profile-recovery.ts";
 import type { BootstrapStage } from "./fixture-bootstrap.ts";
@@ -11,7 +11,6 @@ import {
   type WebPermissionPrompts,
 } from "./web-permissions.ts";
 
-const OFFICIAL_TAKOSUMI_ORIGIN = "https://app.takosumi.com";
 const LAST_OPENED_CONNECTION_KEY = "takosumi.last-opened-connection.v1";
 
 export function WebHome(props: {
@@ -21,6 +20,7 @@ export function WebHome(props: {
   readonly permissionPrompts?: WebPermissionPrompts;
   readonly storage?: Pick<Storage, "getItem" | "setItem">;
   readonly allowLegacyMobile?: boolean;
+  readonly appHomeHref?: string;
   readonly observeBootstrap?: (stage: BootstrapStage) => void;
 }) {
   const observe = (stage: BootstrapStage) => {
@@ -356,6 +356,12 @@ export function WebHome(props: {
             <button class="web-primary" classList={{ "web-secondary": !firstSignIn() }} type="submit" disabled={locked()}
               ref={() => observe("save_element")}>保存して開く</button>
           </form>
+          <Show when={firstSignIn() && props.appHomeHref}>
+            <a class="web-app-home-link" href={props.appHomeHref} onClick={(event) => {
+              event.preventDefault();
+              location.replace(props.appHomeHref!);
+            }}>アプリのホームを試す</a>
+          </Show>
           <Show when={props.allowLegacyMobile}>
             <details class="web-legacy">
               <summary>以前のモバイル版</summary>
@@ -367,6 +373,12 @@ export function WebHome(props: {
             </details>
           </Show>
         </details>
+        <Show when={managing() && props.appHomeHref}>
+          <a class="web-app-home-link" href={props.appHomeHref} onClick={(event) => {
+            event.preventDefault();
+            location.replace(props.appHomeHref!);
+          }}>アプリのホームを試す</a>
+        </Show>
         <Show when={connections().length > 0 && !managing()}>
           <button class="web-manage" id="connection-management-toggle" type="button" disabled={locked()}
             ref={(element) => { managementButton = element; }} onClick={() => showManagement(true)}>

@@ -103,7 +103,8 @@ internal data class ScreenRequest(
 
     fun hasConsistentProfile(): Boolean =
         if (webHome) isWebHomeUrl(url) && key == webHomeKey(url, profile)
-        else profile == AppScreenProfiles.SHARED && !key.startsWith("web-home:")
+        else if (profile == AppScreenProfiles.SHARED) !key.startsWith("web-home:") && !key.startsWith("app-home:")
+        else isIsolatedAppHome(key, profile, scope)
 
     /** What this screen shows; everything else goes to the browser view. */
     val origins: ScreenOrigins?
@@ -131,6 +132,16 @@ internal data class ScreenRequest(
     }
 
     companion object {
+        private val digestPattern = Regex("[0-9a-f]{64}")
+
+        fun isIsolatedAppHome(key: String, profile: String, scope: String?): Boolean {
+            if (profile == AppScreenProfiles.SHARED || !AppScreenProfiles.isValid(profile) ||
+                scope == null || !digestPattern.matches(scope)
+            ) return false
+            val prefix = "app-home:$profile:"
+            return key.startsWith(prefix) && digestPattern.matches(key.removePrefix(prefix))
+        }
+
         fun webHomeKey(url: String, profile: String): String =
             if (profile == AppScreenProfiles.SHARED) "web-home:${AppScreenRules.originOf(url)}"
             else "web-home:$profile:${AppScreenRules.originOf(url)}"
@@ -153,19 +164,24 @@ internal data class ScreenRequest(
         fun checkedScope(raw: String?): String? =
             raw?.takeIf { it.isNotEmpty() && it.length <= SCOPE_MAX_LENGTH && it.none { c -> c.isISOControl() } }
 
-        fun checkedProfile(raw: String?, webHome: Boolean): String? {
+        fun checkedProfile(raw: String?, webHome: Boolean, key: String = "", scope: String? = null): String? {
             val profile = raw ?: AppScreenProfiles.SHARED
-            return profile.takeIf { AppScreenProfiles.isValid(it) && (webHome || it == AppScreenProfiles.SHARED) }
+            return profile.takeIf {
+                AppScreenProfiles.isValid(it) &&
+                    (webHome || it == AppScreenProfiles.SHARED || isIsolatedAppHome(key, it, scope))
+            }
         }
 
         /** A request stored by [toJson] (task restore, shortcuts). */
         fun fromJson(key: String, json: JSONObject): ScreenRequest = ScreenRequest(
             key = key,
             url = json.optString("url"),
-            webHome = json.optBoolean("webHome", false) && isWebHomeUrl(json.optString("url")),
+            webHome = json.optBoolean("webHome", false),
             profile = requireNotNull(checkedProfile(
                 if (json.has("profile")) json.getString("profile") else null,
-                json.optBoolean("webHome", false) && isWebHomeUrl(json.optString("url")),
+                json.optBoolean("webHome", false),
+                key,
+                checkedScope(json.optString("scope").ifEmpty { null }),
             )),
             title = json.optString("title"),
             accountsOrigins = checkedAccountsOrigins(
@@ -195,6 +211,60 @@ internal object AppScreenLaunch {
     private const val LAUNCH_PREFERENCES = "com.takosumi.appscreen.launch.v1"
     private const val MAX_REMEMBERED = 64
     private const val TITLE_MAX_LENGTH = 128
+    private const val IN_PROCESS_LAUNCH_MILLIS = 30_000L
+    private data class InProcessLaunch(val request: ScreenRequest, val expiresAt: Long)
+    private val inProcessLaunches = mutableMapOf<String, InProcessLaunch>()
+    private val knownIsolatedAppScopes = mutableMapOf<String, String>()
+    private val retiredIsolatedAppProfiles = mutableSetOf<String>()
+
+    /** A shell command may launch one isolated app in this process only. */
+    fun allowInProcessLaunch(request: ScreenRequest): Boolean {
+        if (request.webHome || request.profile == AppScreenProfiles.SHARED) return true
+        if (!ScreenRequest.isIsolatedAppHome(request.key, request.profile, request.scope)) return false
+        synchronized(inProcessLaunches) {
+            if (request.profile in retiredIsolatedAppProfiles ||
+                knownIsolatedAppScopes[request.profile]?.let { it != request.scope } == true
+            ) return false
+            knownIsolatedAppScopes[request.profile] = requireNotNull(request.scope)
+            inProcessLaunches[request.key] = InProcessLaunch(
+                request,
+                android.os.SystemClock.elapsedRealtime() + IN_PROCESS_LAUNCH_MILLIS,
+            )
+        }
+        return true
+    }
+
+    fun cancelInProcessLaunch(request: ScreenRequest) {
+        synchronized(inProcessLaunches) { inProcessLaunches.remove(request.key) }
+    }
+
+    fun isRetiredIsolatedAppProfile(profile: String): Boolean =
+        synchronized(inProcessLaunches) { profile in retiredIsolatedAppProfiles }
+
+    /** Retire only a profile this process opened for this exact scope. */
+    fun retireIsolatedAppProfile(profile: String, scope: String): Boolean {
+        if (!AppScreenProfiles.isValid(profile) || profile == AppScreenProfiles.SHARED ||
+            !Regex("[0-9a-f]{64}").matches(scope) ||
+            AppScreenRegistry.hasConflictingIsolatedApp(profile, scope)
+        ) return false
+        synchronized(inProcessLaunches) {
+            if (knownIsolatedAppScopes[profile] != scope) return false
+            retiredIsolatedAppProfiles.add(profile)
+            inProcessLaunches.entries.removeAll { it.value.request.profile == profile }
+        }
+        AppScreenRegistry.retireIsolatedApps(profile, scope)
+        return true
+    }
+
+    private fun isAuthorizedIsolatedApp(request: ScreenRequest): Boolean {
+        if (request.webHome || request.profile == AppScreenProfiles.SHARED) return true
+        if (!ScreenRequest.isIsolatedAppHome(request.key, request.profile, request.scope)) return false
+        if (isRetiredIsolatedAppProfile(request.profile)) return false
+        val live = AppScreenRegistry.get(request.key)
+        if (live != null) return live.profile == request.profile && live.scope == request.scope && !live.popup
+        val pending = synchronized(inProcessLaunches) { inProcessLaunches.remove(request.key) } ?: return false
+        return android.os.SystemClock.elapsedRealtime() <= pending.expiresAt && pending.request == request
+    }
 
     /**
      * The intent for an app's own task. Its data, `takosumi://app?key=...`,
@@ -262,9 +332,11 @@ internal object AppScreenLaunch {
             .take(TITLE_MAX_LENGTH)
         if (popup) return ScreenRequest(key, url, title, popup = true,
             profile = AppScreenRegistry.get(key)?.profile ?: return null)
-        val webHome = intent.getBooleanExtra(EXTRA_WEB_HOME, false) && ScreenRequest.isWebHomeUrl(url)
-        val profile = ScreenRequest.checkedProfile(intent.getStringExtra(EXTRA_PROFILE), webHome) ?: return null
-        if (stored != null) return stored.copy(key = key, title = title).takeIf { it.hasConsistentProfile() }
+        val webHome = intent.getBooleanExtra(EXTRA_WEB_HOME, false)
+        val rawScope = intent.getStringExtra(EXTRA_SCOPE)
+        val profile = ScreenRequest.checkedProfile(intent.getStringExtra(EXTRA_PROFILE), webHome, key, rawScope) ?: return null
+        if (stored != null) return stored.copy(key = key, title = title)
+            .takeIf { it.hasConsistentProfile() && isAuthorizedIsolatedApp(it) }
         return ScreenRequest(
             key = key,
             url = url,
@@ -272,13 +344,13 @@ internal object AppScreenLaunch {
             accountsOrigins = ScreenRequest.checkedAccountsOrigins(
                 intent.getStringArrayExtra(EXTRA_ACCOUNTS_ORIGINS)?.toList(),
             ) ?: emptySet(),
-            scope = ScreenRequest.checkedScope(intent.getStringExtra(EXTRA_SCOPE)),
+            scope = ScreenRequest.checkedScope(rawScope),
             // A bare `takosumi://app?url=` names a page; it never resumes elsewhere.
             resume = intent.getBooleanExtra(EXTRA_RESUME, false),
             webHome = webHome,
             profile = profile,
             client = BannerClient.fromJson(intent.getStringExtra(EXTRA_CLIENT)),
-        ).takeIf { it.hasConsistentProfile() }
+        ).takeIf { it.hasConsistentProfile() && isAuthorizedIsolatedApp(it) }
     }
 
     /** Forget only the launch belonging to the explicitly cleared Web home. */
@@ -294,7 +366,9 @@ internal object AppScreenLaunch {
 
     /** Keep the screen's launch so its task can be restored without extras. */
     fun remember(context: Context, request: ScreenRequest) {
-        if (request.popup || !AppScreenPolicy.isLaunchable(request.url)) return
+        if (request.popup || !AppScreenPolicy.isLaunchable(request.url) ||
+            (!request.webHome && request.profile != AppScreenProfiles.SHARED)
+        ) return
         try {
             val preferences = context.getSharedPreferences(LAUNCH_PREFERENCES, Context.MODE_PRIVATE)
             val editor = preferences.edit().putString(
@@ -412,13 +486,14 @@ internal object AppScreenShortcuts {
         ShortcutManagerCompat.isRequestPinShortcutSupported(context)
 
     fun requestPin(context: Context, request: ScreenRequest): Boolean {
+        if (!request.webHome && request.profile != AppScreenProfiles.SHARED) return false
         if (!isPinSupported(context)) return false
         return ShortcutManagerCompat.requestPinShortcut(context, info(context, request), null)
     }
 
     /** Count an open and keep the most used apps as dynamic shortcuts. */
     fun reportOpened(context: Context, request: ScreenRequest) {
-        if (request.popup) return
+        if (request.popup || (!request.webHome && request.profile != AppScreenProfiles.SHARED)) return
         try {
             val preferences = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
             val id = shortcutId(request.key)
@@ -444,7 +519,9 @@ internal object AppScreenShortcuts {
             ).take(limit)
             val shortcuts = top.mapIndexedNotNull { rank, item ->
                 val screen = ScreenRequest.fromJson(item.optString("key"), item)
-                if (screen.key.isEmpty() || !AppScreenPolicy.isLaunchable(screen.url)) null
+                if (screen.key.isEmpty() || !AppScreenPolicy.isLaunchable(screen.url) ||
+                    (!screen.webHome && screen.profile != AppScreenProfiles.SHARED)
+                ) null
                 else info(context, screen, rank)
             }
             ShortcutManagerCompat.setDynamicShortcuts(context, shortcuts)

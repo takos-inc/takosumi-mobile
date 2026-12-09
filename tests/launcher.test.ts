@@ -326,8 +326,8 @@ test("Android and iOS open screens through the app-screen plugin", async () => {
 
   await expect(android.open({ ...request, url: "http://a.example/" })).rejects.toThrow("https");
   await expect(
-    android.open({ ...request, profile: "per-app" as unknown as "shared" }),
-  ).rejects.toThrow("one browsing profile");
+    android.open({ ...request, profile: "per-app" }),
+  ).rejects.toThrow("profile is invalid");
 });
 
 test("native apps, the browser view and bar actions go through the app-screen plugin", async () => {

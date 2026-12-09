@@ -164,8 +164,8 @@ body:has(.web-home) {
 .web-error { color: var(--picker-focus); line-height: 1.7; border-left: 3px solid #f5483d; padding-left: 16px; overflow-wrap: anywhere; }
 .web-legacy { margin-top: 20px; color: var(--picker-muted); font-size: 13px; }
 .web-legacy summary { cursor: pointer; padding: 12px 0; }
-.web-legacy a, .legacy-navigation a { display: inline-flex; align-items: center; min-height: 44px; color: var(--picker-focus, #ff8881); }
-.web-legacy a:focus-visible, .legacy-navigation a:focus-visible { outline: 2px solid var(--picker-focus, #ff8881); outline-offset: 3px; }
+.web-app-home-link, .web-legacy a, .legacy-navigation a { display: inline-flex; align-items: center; min-height: 44px; color: var(--picker-focus, #ff8881); }
+.web-app-home-link:focus-visible, .web-legacy a:focus-visible, .legacy-navigation a:focus-visible { outline: 2px solid var(--picker-focus, #ff8881); outline-offset: 3px; }
 .legacy-navigation { padding: max(12px, env(safe-area-inset-top)) 24px 12px; background: #0a0a0b; color: #f5f5f6; font: 14px/1.5 system-ui, sans-serif; }
 .legacy-navigation:not([hidden]) + #root .app-shell { padding-top: 24px; }
 @media (max-height: 480px) {

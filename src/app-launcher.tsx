@@ -48,6 +48,7 @@ import {
 export function AppLauncher(props: {
   readonly session: MobileSession;
   readonly apps: readonly LauncherApp[];
+  readonly installedOnly?: boolean;
   readonly store?: MobilePersistentStore;
   readonly controller: LauncherController;
   readonly opener: AppScreenOpener;
@@ -82,9 +83,9 @@ export function AppLauncher(props: {
   });
 
   onMount(() => {
-    void readCustomApps(props.store)
-      .then(setCustom)
-      .catch(() => setCustom([]));
+    if (!props.installedOnly) {
+      void readCustomApps(props.store).then(setCustom).catch(() => setCustom([]));
+    }
     void props.opener.capabilities().then(setCapabilities);
   });
 
@@ -235,7 +236,7 @@ export function AppLauncher(props: {
       <Show when={status()}>
         {(message) => <p class="mobile-status">{message()}</p>}
       </Show>
-      <Show when={recentEntries().length > 0 && !editing()}>
+      <Show when={!props.installedOnly && recentEntries().length > 0 && !editing()}>
         <h3 class="launcher-subheading">最近使ったアプリ</h3>
         <ul class="launcher-grid launcher-recent">
           <For each={recentEntries()}>
@@ -270,23 +271,26 @@ export function AppLauncher(props: {
             />
           )}
         </For>
-        <li class="launcher-tile">
-          <button
-            type="button"
-            class="launcher-open"
-            aria-expanded={adding()}
-            onClick={() => setAdding(!adding())}
-          >
-            <span class="launcher-icon launcher-add-icon" aria-hidden="true">
-              +
-            </span>
-            <span class="launcher-label">URLを追加</span>
-          </button>
-        </li>
+        <Show when={!props.installedOnly}>
+          <li class="launcher-tile">
+            <button
+              type="button"
+              class="launcher-open"
+              aria-expanded={adding()}
+              onClick={() => setAdding(!adding())}
+            >
+              <span class="launcher-icon launcher-add-icon" aria-hidden="true">
+                +
+              </span>
+              <span class="launcher-label">URLを追加</span>
+            </button>
+          </li>
+        </Show>
       </ul>
       <Show when={!loading() && entries().length === 0 && !adding()}>
         <p class="empty">
-          開ける画面のあるアプリはまだありません。https のURLを追加することもできます。
+          開ける画面のあるアプリはまだありません。
+          <Show when={!props.installedOnly}>https のURLを追加することもできます。</Show>
         </p>
       </Show>
       <Show when={adding()}>

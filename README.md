@@ -9,6 +9,22 @@ and access their local site data controls.
 The previous iOS/Android client and its saved credentials remain available
 through an explicit choice.
 
+## Android app home preview
+
+**アプリのホームを試す** opens the device-side launcher from the login
+destination controls. The official Takosumi is preselected. Sign-in uses the
+instance's advertised public client and OAuth authorization code with PKCE,
+with authentication in an OS browser session. The home loads the authorized
+installed-app list and each app's resolved launch screens.
+
+The preview uses its own Android WebView profiles for launched apps. Native
+API credentials stay in the device credential store. Each Web app still
+establishes its own session. A native Google account picker requires a
+registered Android Google client and issuer support for exchanging that
+verified identity. An authenticated WebView needs a separately authorized
+session handoff from its own origin. The Web home remains available through
+**Webホームに戻る**.
+
 ## Shared Web home
 
 The Web client retains connection selection while opening Takosumi's own Web

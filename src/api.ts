@@ -71,6 +71,11 @@ export interface TakosumiMobileHome {
   readonly runs: readonly MobileRun[];
 }
 
+/** The app Home needs the installed list before any Run or management reads. */
+export async function loadLauncherHome(session: MobileSession): Promise<TakosumiMobileHome> {
+  return { apps: await listApps(session), workspaces: [], capsules: [], runs: [] };
+}
+
 export interface LoadHomeOptions {
   readonly preferredWorkspaceId?: string;
 }

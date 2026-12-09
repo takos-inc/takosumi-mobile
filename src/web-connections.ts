@@ -8,19 +8,27 @@ export interface WebConnection {
 export const CONNECTIONS_KEY = "takosumi.web-connections.v2";
 export const LEGACY_CONNECTIONS_KEY = "takosumi.web-connections.v1";
 export const WEB_CLIENT_KEY = "takosumi.web-client.selected.v1";
+export const OFFICIAL_TAKOSUMI_ORIGIN = "https://app.takosumi.com";
+export const ANDROID_APP_HOME_HREF = "?web-client=app";
 
-/** Open the Web home by default; retain an explicit legacy-mobile choice. */
-export function webClientSelected(
+export type TakosumiEntry = "web" | "legacy" | "app-home";
+
+/** The mobile launcher is opt-in and specific to the supported device class. */
+export function selectTakosumiEntry(
   search: string,
   storage?: Pick<Storage, "getItem" | "setItem">,
-): boolean {
+  androidAppHome = false,
+): TakosumiEntry {
   const requested = new URLSearchParams(search).get("web-client");
+  const explicit = requested === "1" || requested === "0" ||
+    (requested === "app" && androidAppHome);
+  let selected = explicit ? requested : null;
   try {
-    if (requested === "1" || requested === "0") storage?.setItem(WEB_CLIENT_KEY, requested);
-    return requested === "1" || (requested !== "0" && storage?.getItem(WEB_CLIENT_KEY) !== "0");
-  } catch {
-    return requested !== "0";
-  }
+    if (explicit && selected) storage?.setItem(WEB_CLIENT_KEY, selected);
+    if (!explicit) selected = storage?.getItem(WEB_CLIENT_KEY) ?? null;
+  } catch { /* The explicit choice still works without preferences. */ }
+  if (selected === "app" && androidAppHome) return "app-home";
+  return selected === "0" ? "legacy" : "web";
 }
 
 export function connectionOrigin(input: string): string {

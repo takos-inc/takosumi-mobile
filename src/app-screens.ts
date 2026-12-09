@@ -415,7 +415,7 @@ export interface AppScreenOpenRequest {
   readonly title: string;
   /** Base64 PNG (no data: prefix) for the Android task and shortcuts. */
   readonly iconPng?: string;
-  readonly profile: typeof APP_SCREEN_PROFILE;
+  readonly profile: string;
   /**
    * The Takosumi origins (the instance's Accounts and the instance itself).
    * The screen shows only their sign-in pages; their other pages and other

@@ -100,10 +100,33 @@ class AppScreenPlugin(private val activity: Activity) : Plugin(activity) {
         }
         try {
             AppScreenLaunch.remember(activity, request)
+            if (!AppScreenLaunch.allowInProcessLaunch(request)) {
+                invoke.reject("This isolated app session is no longer available.")
+                return
+            }
             activity.startActivity(AppScreenLaunch.documentIntent(activity, request))
             invoke.resolve()
         } catch (_: Exception) {
+            AppScreenLaunch.cancelInProcessLaunch(request)
             invoke.reject("The app screen could not be opened.")
+        }
+    }
+
+    @InvokeArg
+    class RetireAppHomeProfileArgs {
+        var profile: String = ""
+        var scope: String = ""
+    }
+
+    @Command
+    fun retireAppHomeProfile(invoke: Invoke) {
+        val args = invoke.parseArgs(RetireAppHomeProfileArgs::class.java)
+        activity.runOnUiThread {
+            if (AppScreenLaunch.retireIsolatedAppProfile(args.profile, args.scope)) {
+                invoke.resolve(JSObject().apply { put("retired", true) })
+            } else {
+                invoke.reject("This isolated app session does not match the requested scope.")
+            }
         }
     }
 
@@ -184,7 +207,10 @@ class AppScreenPlugin(private val activity: Activity) : Plugin(activity) {
 
     private fun screenRequestOrReject(invoke: Invoke): ScreenRequest? {
         val args = invoke.parseArgs(OpenScreenArgs::class.java)
-        if (!AppScreenProfiles.isValid(args.profile) || (!args.webHome && args.profile != SHARED_PROFILE)) {
+        if (!AppScreenProfiles.isValid(args.profile) ||
+            (!args.webHome && args.profile != SHARED_PROFILE &&
+                !ScreenRequest.isIsolatedAppHome(args.key, args.profile, args.scope))
+        ) {
             invoke.reject("Only Web homes may select an isolated browsing profile.")
             return null
         }
@@ -194,6 +220,10 @@ class AppScreenPlugin(private val activity: Activity) : Plugin(activity) {
         }
         if (args.key.isBlank() || args.key.length > KEY_MAX_LENGTH) {
             invoke.reject("App screen key is invalid.")
+            return null
+        }
+        if (!args.webHome && args.profile == SHARED_PROFILE && args.key.startsWith("app-home:")) {
+            invoke.reject("An app-home screen requires its isolated profile.")
             return null
         }
         val liveProfile = AppScreenRegistry.get(args.key)?.profile

@@ -79,6 +79,28 @@ internal object AppScreenRegistry {
 
     fun hasProfile(profile: String): Boolean = entries.values.any { !it.destroyed && it.profile == profile }
 
+    fun hasConflictingIsolatedApp(profile: String, scope: String): Boolean = entries.values.any {
+        !it.destroyed && !it.popup && it.profile == profile && it.key.startsWith("app-home:") &&
+            !ScreenRequest.isIsolatedAppHome(it.key, profile, it.scope?.takeIf { value -> value == scope })
+    }
+
+    /** Drop only this app-home scope and its popups; Web homes and other profiles stay live. */
+    fun retireIsolatedApps(profile: String, scope: String) {
+        val roots = entries.values.filter {
+            !it.destroyed && !it.popup && it.profile == profile &&
+                ScreenRequest.isIsolatedAppHome(it.key, profile, it.scope?.takeIf { value -> value == scope })
+        }
+        for (root in roots) {
+            for (victim in withPopups(root)) {
+                entries.remove(victim.key)
+                val host = victim.host
+                host?.releaseEvictedWebView(victim)
+                destroy(victim, crashed = false)
+                if (!victim.popup) host?.retireIsolatedAppHome(profile, scope)
+            }
+        }
+    }
+
     fun obtain(context: Context, key: String, popup: Boolean = false, profile: String = AppScreenProfiles.SHARED): Entry {
         get(key)?.let {
             check(it.profile == profile) { "A live screen cannot change its browsing profile." }

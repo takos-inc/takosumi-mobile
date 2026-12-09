@@ -217,8 +217,7 @@ class AppScreenActivity : AppCompatActivity() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
         val root = buildLayout()
         setContentView(root)
-        val webHome = request.webHome && !request.popup
-        if (webHome) {
+        if (usesCompactControls()) {
             updateWebHomePalette(resources.configuration)
         } else {
             WindowCompat.getInsetsController(window, root).isAppearanceLightStatusBars = false
@@ -254,6 +253,12 @@ class AppScreenActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         if (!::request.isInitialized || refuseWhileClearing()) return
+        if (!request.webHome && request.profile != AppScreenProfiles.SHARED &&
+            AppScreenLaunch.isRetiredIsolatedAppProfile(request.profile)
+        ) {
+            closeScreen()
+            return
+        }
         visible = true
         if (evicted || (request.webHome && AppScreenProfileData.generation(this, request.profile) != profileGeneration)) {
             show(target = restorable(lastKnownUrl) ?: startUrl(), keepLivePage = false)
@@ -262,7 +267,7 @@ class AppScreenActivity : AppCompatActivity() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        if (::request.isInitialized && request.webHome && !request.popup) updateWebHomePalette(newConfig)
+        if (::request.isInitialized && usesCompactControls()) updateWebHomePalette(newConfig)
     }
 
     override fun onResume() {
@@ -350,7 +355,8 @@ class AppScreenActivity : AppCompatActivity() {
 
     /** The page to open at: the app's last page when resuming, else its URL. */
     private fun startUrl(): String =
-        (if (request.resume) AppScreenResume.recall(this, request) else null) ?: request.url
+        (if (request.resume && (request.webHome || request.profile == AppScreenProfiles.SHARED))
+            AppScreenResume.recall(this, request) else null) ?: request.url
 
     /**
      * A live page is kept when the app is reopened (resume) or opened again
@@ -504,6 +510,12 @@ class AppScreenActivity : AppCompatActivity() {
         if (request.popup) finish() else finishAndRemoveTask()
     }
 
+    internal fun retireIsolatedAppHome(profile: String, scope: String) {
+        if (::request.isInitialized && !request.webHome && !request.popup &&
+            request.profile == profile && request.scope == scope
+        ) closeScreen()
+    }
+
     private fun switchApps() {
         val launch = packageManager.getLaunchIntentForPackage(packageName) ?: return
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -531,12 +543,17 @@ class AppScreenActivity : AppCompatActivity() {
             current.lastUrl = url
             // Only an app opened as itself (tile, recent, shortcut) keeps its
             // last page; a deep-linked page never becomes it.
-            if (!request.popup && request.resume) AppScreenResume.record(this, request, url, profileGeneration)
+            if (!request.popup && request.resume &&
+                (request.webHome || request.profile == AppScreenProfiles.SHARED)
+            ) AppScreenResume.record(this, request, url, profileGeneration)
         }
     }
 
+    private fun usesCompactControls(): Boolean =
+        !request.popup && (request.webHome || ScreenRequest.isIsolatedAppHome(request.key, request.profile, request.scope))
+
     private fun updateBar(url: String?) {
-        if (request.webHome && !request.popup) return
+        if (usesCompactControls()) return
         val host = AppScreenPolicy.displayHost(url)
         val secure = url?.startsWith("https://", ignoreCase = true) == true
         hostView.text = if (secure) "🔒 $host" else host
@@ -568,7 +585,7 @@ class AppScreenActivity : AppCompatActivity() {
 
     private fun showMenu(anchor: View) {
         val menu = PopupMenu(this, anchor)
-        if (!request.popup && request.webHome) {
+        if (usesCompactControls()) {
             val page = entry?.let { current ->
                 current.webView.url?.takeIf {
                     AppScreenPolicy.isInScreen(it, current.origins) && current.resumeState.canRequestMedia(it)
@@ -577,7 +594,7 @@ class AppScreenActivity : AppCompatActivity() {
             val site = AppScreenPolicy.displayHost(page)
             menu.menu.add(0, MENU_SITE, 0, "表示中のサイト: $site").isEnabled = false
         }
-        if (!request.popup && request.webHome) menu.menu.add(0, MENU_RELOAD, 0, "再読み込み")
+        if (usesCompactControls()) menu.menu.add(0, MENU_RELOAD, 0, "再読み込み")
         menu.menu.add(0, MENU_SHARE, 1, "共有")
         menu.menu.add(0, MENU_BROWSER_VIEW, 1, "アプリ内ブラウザで開く")
         menu.menu.add(0, MENU_BROWSER, 2, "外部ブラウザで開く")
@@ -586,7 +603,9 @@ class AppScreenActivity : AppCompatActivity() {
             menu.menu.add(0, MENU_CLIENT, 3, if (client.verified) "${client.name}で開く" else "${client.name}で開く…")
         }
         if (!request.popup && !request.webHome) menu.menu.add(0, MENU_CHOOSE, 4, "開き方を変える")
-        if (!request.popup && AppScreenShortcuts.isPinSupported(this)) {
+        if (!request.popup && (request.webHome || request.profile == AppScreenProfiles.SHARED) &&
+            AppScreenShortcuts.isPinSupported(this)
+        ) {
             menu.menu.add(0, MENU_PIN, 5, "ホーム画面に追加")
         }
         menu.menu.add(0, MENU_SWITCH, 6, if (request.webHome) "接続先を切り替える" else "アプリを切り替える")
@@ -1101,11 +1120,11 @@ class AppScreenActivity : AppCompatActivity() {
     }
 
     private fun buildLayout(): View {
-        val webHome = request.webHome && !request.popup
-        val dark = webHome && isWebHomeDark()
+        val compact = usesCompactControls()
+        val dark = compact && isWebHomeDark()
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(if (dark || !webHome) BAR_COLOR else Color.WHITE)
+            setBackgroundColor(if (dark || !compact) BAR_COLOR else Color.WHITE)
         }
         progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
@@ -1113,7 +1132,7 @@ class AppScreenActivity : AppCompatActivity() {
             visibility = View.INVISIBLE
         }
         container = FrameLayout(this).apply { setBackgroundColor(if (dark) BAR_COLOR else Color.WHITE) }
-        if (webHome) {
+        if (compact) {
             webHomeRoot = root
             root.addView(container, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
             // Reserve the strip below content so progress never covers a page or shifts its layout.
@@ -1126,7 +1145,9 @@ class AppScreenActivity : AppCompatActivity() {
             }
             webHomeControls = controls
             val controlColor = if (dark) WEB_HOME_FOREGROUND_DARK else WEB_HOME_FOREGROUND_LIGHT
-            controls.addView(barButton("⌂", "Takosumiホーム", controlColor) { goToWebHome() })
+            controls.addView(barButton("⌂", "Takosumiホーム", controlColor) {
+                if (request.webHome) goToWebHome() else switchApps()
+            })
             controls.addView(barButton("⋮", "メニュー", controlColor) { showMenu(it) })
             root.addView(controls, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
         } else {
