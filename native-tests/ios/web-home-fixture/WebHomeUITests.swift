@@ -129,9 +129,9 @@ final class WebHomeUITests: XCTestCase {
     }
 
     private func home() {
-        let button = app.buttons["Takosumiホーム"].firstMatch
-        XCTAssertTrue(button.waitForExistence(timeout: 10), "The native WebHome toolbar has no direct Home action")
-        button.tap()
+        let button = app.buttons["メニュー"].firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 10), "The native WebHome menu is missing")
+        menu("Takosumiホーム")
     }
 
     private func reopen(_ name: String) {
@@ -177,7 +177,7 @@ final class WebHomeUITests: XCTestCase {
         expect("Instance data instance-Work")
         link("Account settings")
         expect("Account settings Work")
-        app.buttons["戻る"].tap()
+        menu("戻る")
         expect("Fixture home Work")
         link("📝 Notes")
         expect("Notes editor")
@@ -185,7 +185,7 @@ final class WebHomeUITests: XCTestCase {
         writeDraft("work-draft")
         link("Page two")
         expect("Notes page two")
-        app.buttons["戻る"].tap()
+        menu("戻る")
         expect("Notes editor")
         expectDraft("work-draft")
         home()
@@ -193,7 +193,7 @@ final class WebHomeUITests: XCTestCase {
         expect("Fixture home Work")
         home()
         expect("Fixture home Work")
-        app.buttons["戻る"].tap()
+        menu("戻る")
         expectDraft("work-draft")
         let workDocument = liveDocument()
 
@@ -218,7 +218,7 @@ final class WebHomeUITests: XCTestCase {
         expectDraft("work-draft")
         home()
         expect("Fixture home Work")
-        app.buttons["戻る"].tap()
+        menu("戻る")
         expectDraft("work-draft")
         let beforeCold = liveDocument()
         picker()

@@ -30,11 +30,11 @@ session handoff from its own origin. The Web home remains available through
 The Web client retains connection selection while opening Takosumi's own Web
 sign-in, app home and management screens. Apps linked by the Web home open in
 plain native WebViews within the same browsing profile. On Android and iOS,
-Web content starts at the top of the safe area. The controls below it offer
-**Takosumiホーム** and a menu with the current site and connection switching.
-Android uses the system Back gesture or button. iOS also provides Back in
-the lower controls. Popups show their own site above their content and close
-back to their opener. Pages receive no
+Web content fills the available area. The small native menu in the upper
+corner contains **Takosumiホーム**, the current site, reload, and connection
+switching. Android uses the system Back gesture or button, and the iOS menu
+offers Back through the current page's history. Popups show their own site
+above their content and close back to their opener. Pages receive no
 Tauri IPC, native credential or management-API adapter.
 
 Browser preview: `bun run dev`, then open `http://localhost:1450/`. The preview

@@ -1094,7 +1094,7 @@ final class AppScreenCoordinator {
     }
 }
 
-/// A Web home leads with its content and keeps Back/Home/menu at the bottom.
+/// A Web home leads with its content and uses one top-trailing native menu.
 /// Legacy screens and popups retain the full host bar above their content.
 final class AppScreenViewController: UIViewController {
     private static let barColor = BrowserView.barColor
@@ -1114,8 +1114,6 @@ final class AppScreenViewController: UIViewController {
     private let bar = UIStackView()
     private let hostLabel = UILabel()
     private let backButton = UIButton(type: .system)
-    private let homeButton = UIButton(type: .system)
-    private let compactSpacer = UIView()
     private let reloadButton = UIButton(type: .system)
     private let menuButton = UIButton(type: .system)
     private let closeButton = UIButton(type: .system)
@@ -1127,6 +1125,7 @@ final class AppScreenViewController: UIViewController {
     private var legacyKeyboardObservers: [NSObjectProtocol] = []
     private var compactChrome = false
     private var menuSiteLabel: String?
+    private var menuCanGoBack: Bool?
 
     init(coordinator: AppScreenCoordinator, session: AppScreenSession) {
         self.coordinator = coordinator
@@ -1250,17 +1249,12 @@ final class AppScreenViewController: UIViewController {
         hostLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         configure(backButton, symbol: "chevron.left", label: "戻る")
         backButton.addTarget(self, action: #selector(backTapped), for: .touchUpInside)
-        configure(homeButton, symbol: "house.fill", label: "Takosumiホーム")
-        homeButton.accessibilityHint = "現在の接続先のホームを開く"
-        homeButton.addTarget(self, action: #selector(homeTapped), for: .touchUpInside)
         configure(reloadButton, symbol: "arrow.clockwise", label: "再読み込み")
         reloadButton.addTarget(self, action: #selector(reloadTapped), for: .touchUpInside)
         configure(menuButton, symbol: "ellipsis.circle", label: "メニュー")
         menuButton.showsMenuAsPrimaryAction = true
-        compactSpacer.isAccessibilityElement = false
-        compactSpacer.isHidden = true
 
-        for item in [closeButton, backButton, homeButton, hostLabel, reloadButton, compactSpacer, menuButton] as [UIView] {
+        for item in [closeButton, backButton, hostLabel, reloadButton, menuButton] as [UIView] {
             bar.addArrangedSubview(item)
         }
 
@@ -1271,23 +1265,26 @@ final class AppScreenViewController: UIViewController {
         container.backgroundColor = .white
         container.translatesAutoresizingMaskIntoConstraints = false
 
-        view.addSubview(bar)
-        view.addSubview(progressView)
         view.addSubview(container)
+        view.addSubview(progressView)
+        view.addSubview(bar)
         let guide = view.safeAreaLayoutGuide
         fullChromeConstraints = [
             bar.topAnchor.constraint(equalTo: guide.topAnchor),
+            bar.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: 4),
+            bar.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -4),
+            progressView.topAnchor.constraint(equalTo: bar.bottomAnchor),
             container.topAnchor.constraint(equalTo: progressView.bottomAnchor),
             container.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ]
-        let compactBottom: NSLayoutConstraint
+        let compactContainerBottom: NSLayoutConstraint
         if #available(iOS 15.0, *) {
             // At rest the keyboard guide's top is the safe-area bottom; a
-            // docked keyboard moves it up without touching legacy chrome.
-            compactBottom = bar.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor)
+            // docked keyboard keeps Web-home content above the keyboard.
+            compactContainerBottom = container.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor)
         } else {
-            compactBottom = bar.bottomAnchor.constraint(equalTo: guide.bottomAnchor)
-            legacyKeyboardBottomConstraint = compactBottom
+            compactContainerBottom = container.bottomAnchor.constraint(equalTo: guide.bottomAnchor)
+            legacyKeyboardBottomConstraint = compactContainerBottom
             for name in [UIResponder.keyboardWillChangeFrameNotification, UIResponder.keyboardWillHideNotification] {
                 legacyKeyboardObservers.append(NotificationCenter.default.addObserver(
                     forName: name, object: nil, queue: .main) { [weak self] note in
@@ -1296,15 +1293,15 @@ final class AppScreenViewController: UIViewController {
             }
         }
         compactChromeConstraints = [
-            compactBottom,
+            bar.topAnchor.constraint(equalTo: guide.topAnchor),
+            bar.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -8),
+            bar.widthAnchor.constraint(equalToConstant: 44),
             container.topAnchor.constraint(equalTo: guide.topAnchor),
-            container.bottomAnchor.constraint(equalTo: bar.topAnchor),
+            progressView.topAnchor.constraint(equalTo: guide.topAnchor),
+            compactContainerBottom,
         ]
         NSLayoutConstraint.activate([
-            bar.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: 4),
-            bar.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -4),
             bar.heightAnchor.constraint(equalToConstant: 44),
-            progressView.topAnchor.constraint(equalTo: bar.bottomAnchor),
             progressView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             progressView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             progressView.heightAnchor.constraint(equalToConstant: 2),
@@ -1322,9 +1319,14 @@ final class AppScreenViewController: UIViewController {
         view.backgroundColor = compact ? .secondarySystemBackground : Self.barColor
         container.backgroundColor = compact ? .systemBackground : .white
         let tint: UIColor = compact ? .label : .white
-        for button in [closeButton, backButton, homeButton, reloadButton, menuButton] {
+        for button in [closeButton, backButton, reloadButton, menuButton] {
             button.tintColor = tint
         }
+        menuButton.backgroundColor = compact ? UIColor.secondarySystemBackground.withAlphaComponent(0.96) : .clear
+        menuButton.layer.cornerRadius = compact ? 12 : 0
+        menuButton.clipsToBounds = compact
+        view.bringSubviewToFront(progressView)
+        view.bringSubviewToFront(bar)
         setNeedsStatusBarAppearanceUpdate()
     }
 
@@ -1375,6 +1377,14 @@ final class AppScreenViewController: UIViewController {
         if !session.popup && session.webHome {
             actions.insert(UIAction(title: trustedSiteLabel(), image: UIImage(systemName: "lock.shield"),
                                     attributes: .disabled) { _ in }, at: 0)
+            if session.webView.canGoBack {
+                actions.append(UIAction(title: "戻る", image: UIImage(systemName: "chevron.left")) { [weak self] _ in
+                    self?.backTapped()
+                })
+            }
+            actions.append(UIAction(title: "Takosumiホーム", image: UIImage(systemName: "house.fill")) { [weak self] _ in
+                self?.homeTapped()
+            })
             actions.append(UIAction(title: "再読み込み", image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in
                 self?.session.webView.reload()
             })
@@ -1429,13 +1439,14 @@ final class AppScreenViewController: UIViewController {
         setCompactChrome(directHome)
         closeButton.isHidden = directHome
         hostLabel.isHidden = directHome
-        homeButton.isHidden = !directHome
+        backButton.isHidden = directHome
         reloadButton.isHidden = directHome
-        compactSpacer.isHidden = !directHome
         let site = directHome ? trustedSiteLabel() : nil
         menuButton.accessibilityValue = site
-        if menuSiteLabel != site {
+        let canGoBack = directHome && webView.canGoBack
+        if menuSiteLabel != site || menuCanGoBack != canGoBack {
             menuSiteLabel = site
+            menuCanGoBack = canGoBack
             menuButton.menu = makeMenu()
         }
     }
