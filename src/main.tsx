@@ -8,6 +8,7 @@ import {
   setActiveMobileAccount,
   type MobileSession,
   type NativeBridge,
+  type TakosumiInstallHandoff,
 } from "@takosjp/mobile-kit";
 import {
   defineMobileHostActions,
@@ -56,6 +57,12 @@ import { fetchIconDataUrl, rasterizeIconPng } from "./app-icons.ts";
 import type { AppScreenAction, AppScreenOpener } from "./app-screen-native.ts";
 import { withAppScreenDeepLinks } from "./deep-links.ts";
 import {
+  installHandoffProductLabel,
+  installHandoffSourceLabel,
+  resolveInstallHandoffTargetUrl,
+  withInstallHandoffDeepLinks,
+} from "./install-handoff.ts";
+import {
   createLauncherController,
   type LauncherController,
 } from "./launcher-controller.ts";
@@ -98,6 +105,12 @@ interface NotificationWiring {
   readonly pending: PendingNotifications;
   /** Subscribe to notifications that arrived while the app is open. */
   readonly onReceived: (handler: (event: NotificationReceived) => void) => () => void;
+}
+
+/** Pending `/install` handoff received via Universal Link, App Link, or `takosumi://install`. */
+interface InstallHandoffWiring {
+  readonly pending: () => TakosumiInstallHandoff | undefined;
+  readonly clear: () => void;
 }
 
 /** How apps open: the router, its chooser, recent apps and bar actions. */
@@ -168,6 +181,12 @@ function startTakosumiMobile() {
   const [chooser, setChooser] = createSignal<ChooserRequest>();
   const [recent, setRecent] = createSignal<readonly RecentApp[]>([]);
   const [pendingAction, setPendingAction] = createSignal<AppScreenAction>();
+  const [pendingInstallHandoff, setPendingInstallHandoff] =
+    createSignal<TakosumiInstallHandoff>();
+  const installHandoff: InstallHandoffWiring = {
+    pending: pendingInstallHandoff,
+    clear: () => setPendingInstallHandoff(undefined),
+  };
   const router = createOpenRouter({
     opener,
     openInApp: (target, options) => launcher.openTarget(target, options),
@@ -223,21 +242,31 @@ function startTakosumiMobile() {
   // Signing out of an instance removes its pusher and relay subscription
   // while the session it had can still authenticate.
   const nativeBridge = withAccountRemovalHook(
-    withAppScreenDeepLinks(baseBridge, (link) => {
-      if (!link.ok) {
-        console.warn(`Ignored app screen link: ${link.error}`);
-        return;
-      }
-      // A link names a page to show inside Takosumi, judged with every known
-      // Takosumi origin. It neither resumes nor becomes the app's remembered
-      // last page: only pages the person reaches from the app itself are.
-      void deepLinks.open(link.url);
-    }),
+    withInstallHandoffDeepLinks(
+      withAppScreenDeepLinks(baseBridge, (link) => {
+        if (!link.ok) {
+          console.warn(`Ignored app screen link: ${link.error}`);
+          return;
+        }
+        // A link names a page to show inside Takosumi, judged with every known
+        // Takosumi origin. It neither resumes nor becomes the app's remembered
+        // last page: only pages the person reaches from the app itself are.
+        void deepLinks.open(link.url);
+      }),
+      (result) => {
+        if (!result.ok) {
+          console.warn(`Ignored install handoff link: ${result.error}`);
+          return;
+        }
+        setPendingInstallHandoff(result.handoff);
+      },
+    ),
     productAdapter,
     (session) => push.manager.accountRemoving(session),
   );
   const push = createNotificationWiring(pushNative, nativeBridge);
-  const render = () => renderShell({ nativeBridge, launcher, opener, routing, push });
+  const render = () =>
+    renderShell({ nativeBridge, launcher, opener, routing, push, installHandoff });
 
   // A tapped notification names its instance and account: make that account
   // the active one, then (re)start the shell, which restores its session and
@@ -315,8 +344,9 @@ function renderShell(input: {
   readonly opener: AppScreenOpener;
   readonly routing: OpenRouting;
   readonly push: NotificationWiring;
+  readonly installHandoff: InstallHandoffWiring;
 }) {
-  const { nativeBridge, launcher, opener, routing, push } = input;
+  const { nativeBridge, launcher, opener, routing, push, installHandoff } = input;
   renderMobileClientApp<TakosumiMobileHome>({
     adapter: productAdapter,
     createNativeBridge: () => nativeBridge,
@@ -377,6 +407,7 @@ function renderShell(input: {
         opener={opener}
         routing={routing}
         push={push}
+        installHandoff={installHandoff}
       />
     ),
   });
@@ -402,6 +433,7 @@ function TakosumiControlHome(props: {
   opener: AppScreenOpener;
   routing: OpenRouting;
   push: NotificationWiring;
+  installHandoff: InstallHandoffWiring;
 }) {
   const [current, setCurrent] = createSignal(props.home);
   const launcherApps = createMemo(() => launcherAppsFromHome(current()));
@@ -451,13 +483,22 @@ function TakosumiControlHome(props: {
   );
 
   /** A Takosumi page outside sign-in: the browser view (#7). */
-  async function openTakosumiPage(url: string) {
+  async function openTakosumiPage(url: string): Promise<boolean> {
     const accountsOrigins = props.routing.context()?.accountsOrigins ?? pushOrigins(activeSession());
     try {
       await props.launcher.openUrl(url, { platform: props.routing.platform, accountsOrigins: [...accountsOrigins] });
+      return true;
     } catch (error) {
       setStatus(mobileErrorMessage(error, "ページを開けませんでした。"));
+      return false;
     }
+  }
+
+  async function confirmInstallHandoff(handoff: TakosumiInstallHandoff) {
+    const resolution = resolveInstallHandoffTargetUrl(handoff, activeSession());
+    if (!resolution.ok) return;
+    const opened = await openTakosumiPage(resolution.url);
+    if (opened) props.installHandoff.clear();
   }
 
   function openRun(run: MobileRun) {
@@ -586,6 +627,100 @@ function TakosumiControlHome(props: {
 
       <Show when={status()}>
         {(message) => <p class="mobile-status">{message()}</p>}
+      </Show>
+
+      <Show when={props.installHandoff.pending()}>
+        {(handoff) => {
+          const resolution = createMemo(() =>
+            resolveInstallHandoffTargetUrl(handoff(), activeSession()),
+          );
+          const resolutionWarning = createMemo(() => {
+            const res = resolution();
+            if (res.ok) return undefined;
+            return res.reason === "host-mismatch"
+              ? `この要求は ${res.targetHostUrl} 向けです。上のアカウント切り替えから ${res.targetHostUrl} に切り替えるかサインインしてから続けてください。`
+              : "安全な https の Takosumi ホストに接続してから続けてください。";
+          });
+          const productLabel = createMemo(() =>
+            installHandoffProductLabel(handoff()),
+          );
+          return (
+            <section
+              class="install-handoff-card"
+              aria-label="アプリのインストール要求"
+            >
+              <header class="install-handoff-header">
+                <h3>アプリのインストール要求</h3>
+                <p>
+                  内容を確認してからインストール画面を開いてください。自動ではインストールされません。
+                </p>
+              </header>
+              <dl class="open-option-facts install-handoff-facts">
+                <dt>対象</dt>
+                <dd>{installHandoffSourceLabel(handoff())}</dd>
+                <Show when={handoff().name && (handoff().git ?? handoff().source)}>
+                  {(sourceValue) => (
+                    <>
+                      <dt>取得元</dt>
+                      <dd>{sourceValue()}</dd>
+                    </>
+                  )}
+                </Show>
+                <Show when={handoff().path}>
+                  {(modulePath) => (
+                    <>
+                      <dt>構成パス</dt>
+                      <dd>{modulePath()}</dd>
+                    </>
+                  )}
+                </Show>
+                <Show when={handoff().ref}>
+                  {(gitRef) => (
+                    <>
+                      <dt>バージョン</dt>
+                      <dd>{gitRef()}</dd>
+                    </>
+                  )}
+                </Show>
+                <Show when={productLabel()}>
+                  {(label) => (
+                    <>
+                      <dt>戻り先アプリ</dt>
+                      <dd>{label()}（準備ができたら戻って接続します）</dd>
+                    </>
+                  )}
+                </Show>
+                <dt>接続先</dt>
+                <dd>{activeSession().hostUrl}</dd>
+              </dl>
+              <Show when={resolutionWarning()}>
+                {(warning) => (
+                  <p class="install-handoff-warning" role="alert">
+                    {warning()}
+                  </p>
+                )}
+              </Show>
+              <div class="run-actions">
+                <button
+                  type="button"
+                  class="text-button"
+                  onClick={() => props.installHandoff.clear()}
+                >
+                  キャンセル
+                </button>
+                <Show when={resolution().ok}>
+                  <button
+                    type="button"
+                    class="primary"
+                    onClick={() => void confirmInstallHandoff(handoff())}
+                  >
+                    インストール画面を開く
+                  </button>
+                </Show>
+              </div>
+            </section>
+          );
+        }}
       </Show>
 
       <Show when={runScreen()}>

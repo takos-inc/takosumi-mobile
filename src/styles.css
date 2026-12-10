@@ -506,3 +506,41 @@
 .run-sheet-facts dd[data-status="failed"] {
   color: var(--accent);
 }
+
+/* Explicit confirmation card for incoming `/install` Universal/App Links. */
+.install-handoff-card {
+  display: grid;
+  gap: 12px;
+  border: 1px solid var(--accent);
+  border-radius: 14px;
+  padding: 14px;
+  background: var(--shell-card);
+}
+
+.install-handoff-header {
+  display: grid;
+  gap: 4px;
+}
+
+.install-handoff-header h3 {
+  margin: 0;
+  color: var(--shell-strong);
+  font-size: 0.94rem;
+}
+
+.install-handoff-header p {
+  margin: 0;
+  color: var(--shell-muted);
+  font-size: 0.76rem;
+  line-height: 1.45;
+}
+
+.install-handoff-warning {
+  margin: 0;
+  border-radius: 10px;
+  padding: 8px 10px;
+  background: #2a1f08;
+  color: #e0a53a;
+  font-size: 0.76rem;
+  line-height: 1.45;
+}

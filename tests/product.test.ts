@@ -41,6 +41,40 @@ test("Takosumi mobile uses the stable com.takosumi application id", async () => 
   expect(config.app.security.csp).not.toBeNull();
 });
 
+test("Takosumi mobile declares Universal Links / App Links for /install alongside takosumi://", async () => {
+  const config = (await Bun.file(
+    new URL("../src-tauri/tauri.conf.json", import.meta.url),
+  ).json()) as {
+    plugins: {
+      "deep-link": {
+        mobile: Array<{
+          scheme?: string[];
+          host?: string;
+          pathPrefix?: string[];
+          appLink?: boolean;
+        }>;
+        desktop?: { schemes?: string[] };
+      };
+    };
+  };
+  const mobile = config.plugins["deep-link"].mobile;
+  expect(
+    mobile.some(
+      (entry) => entry.scheme?.includes("takosumi") && entry.appLink === false,
+    ),
+  ).toBe(true);
+  expect(
+    mobile.some(
+      (entry) =>
+        entry.scheme?.includes("https") &&
+        entry.host === "app.takosumi.com" &&
+        entry.pathPrefix?.includes("/install") &&
+        entry.appLink === true,
+    ),
+  ).toBe(true);
+  expect(config.plugins["deep-link"].desktop?.schemes).toContain("takosumi");
+});
+
 test("native secrets remain device-bound and the desktop runtime is rejected", async () => {
   const android = await Bun.file(
     new URL(

@@ -39,7 +39,15 @@
   },
   "plugins": {
     "deep-link": {
-      "mobile": [{ "scheme": ["takosumi"], "appLink": false }],
+      "mobile": [
+        { "scheme": ["takosumi"], "appLink": false },
+        {
+          "scheme": ["https"],
+          "host": "app.takosumi.com",
+          "pathPrefix": ["/install"],
+          "appLink": true
+        }
+      ],
       "desktop": { "schemes": ["takosumi"] }
     }
   }
