@@ -571,12 +571,15 @@ public final class WebHomeOperationTest {
         do {
             List<UiObject2> matches = new ArrayList<>();
             for (UiObject2 item : device.findObjects(By.text(label).pkg(TARGET))) {
-                if (item.getVisibleBounds().isEmpty() || item.isEnabled()) continue;
+                if (item.getVisibleBounds().isEmpty()) continue;
+                boolean disabledSiteLabel = !item.isEnabled();
                 boolean webContent = false;
                 for (UiObject2 parent = item.getParent(); parent != null; parent = parent.getParent()) {
                     if ("android.webkit.WebView".equals(parent.getClassName())) webContent = true;
+                    // AppCompat disables the menu row; its text node can still be enabled.
+                    if (!parent.isEnabled()) disabledSiteLabel = true;
                 }
-                if (!webContent) matches.add(item);
+                if (!webContent && disabledSiteLabel) matches.add(item);
             }
             assertTrue("Ambiguous native site identity", matches.size() <= 1);
             if (matches.size() == 1) {
