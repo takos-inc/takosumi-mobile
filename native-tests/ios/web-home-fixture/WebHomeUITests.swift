@@ -65,8 +65,8 @@ final class WebHomeUITests: XCTestCase {
                        "The connection field did not receive the requested input")
     }
 
-    /// WebKit can expose HTML <summary> as either a button or a disclosure
-    /// triangle. Require one control with the exact accessible label.
+    /// WebKit can expose HTML <summary> as nested buttons or as a disclosure
+    /// triangle. Tap the unique outer control with the exact accessible label.
     private func disclosure(_ label: String, timeout: TimeInterval = 10) -> XCUIElement {
         let exact = NSPredicate(format: "label == %@", label)
         let buttons = app.webViews.buttons.matching(exact)
@@ -76,10 +76,15 @@ final class WebHomeUITests: XCTestCase {
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: timeout), .completed,
                        "Missing WebHome disclosure: \(label)")
-        let buttonCount = buttons.count
-        let triangleCount = triangles.count
-        XCTAssertEqual(buttonCount + triangleCount, 1, "Ambiguous WebHome disclosure: \(label)")
-        return buttonCount == 1 ? buttons.firstMatch : triangles.firstMatch
+        let controls = buttons.allElementsBoundByIndex + triangles.allElementsBoundByIndex
+        let outer = controls.indices.filter { index in
+            controls.indices.allSatisfy { other in
+                index == other || (controls[index].frame != controls[other].frame &&
+                                   controls[index].frame.contains(controls[other].frame))
+            }
+        }
+        XCTAssertEqual(outer.count, 1, "Ambiguous WebHome disclosure: \(label)")
+        return controls[outer[0]]
     }
 
     private func addConnection(_ name: String, savedConnections: Bool = false) {

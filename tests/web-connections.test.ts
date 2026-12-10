@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { CONNECTIONS_KEY, LEGACY_CONNECTIONS_KEY, connectionKey, connectionOrigin, decodeConnections,
-  isWebProfile, loadWebConnections, newWebConnection, newWebProfile, webConnection, webHomeRequest, selectTakosumiEntry } from "../src/web-connections.ts";
+  inspectWebConnections, isWebProfile, loadWebConnections, newWebConnection, newWebProfile, webConnection, webHomeRequest, selectTakosumiEntry } from "../src/web-connections.ts";
 import profileCases from "../src-tauri/plugins/app-screen/profile-cases.json";
 
 const firstProfile = "11111111-1111-4111-8111-111111111111";
@@ -123,6 +123,28 @@ describe("Web connection preferences", () => {
   test("shares the canonical profile-name rules with native validators", () => {
     for (const item of profileCases.cases) expect(isWebProfile(item.profile)).toBe(item.valid);
     expect(() => decodeConnections(JSON.stringify([{ origin: "https://one.example", name: "Missing profile" }]))).toThrow();
+  });
+
+  test("inspection opens only intact profiles from corrupt preferences and withholds write access", () => {
+    const work = webConnection("https://work.example", "Work", firstProfile);
+    const raw = JSON.stringify([work, { origin: "https://other.example", name: "Incomplete" }]);
+    const getItem = (key: string) => key === CONNECTIONS_KEY ? raw : null;
+    expect(inspectWebConnections({ getItem })).toEqual({
+      connections: [work], writable: false, source: { key: CONNECTIONS_KEY, raw },
+    });
+    expect(() => loadWebConnections({ getItem })).toThrow("読み込めませんでした");
+    expect(inspectWebConnections({ getItem: () => { throw new Error("storage temporarily unavailable"); } }))
+      .toEqual({ connections: [], writable: false });
+  });
+
+  test("over-limit preferences remain intact with a bounded read-only list", () => {
+    const rows = Array.from({ length: 33 }, (_, index) => webConnection(
+      `https://site${index}.example`, `Site ${index}`, "shared",
+    ));
+    const raw = JSON.stringify(rows);
+    expect(inspectWebConnections({ getItem: () => raw })).toEqual({
+      connections: rows.slice(0, 32), writable: false, source: { key: CONNECTIONS_KEY, raw },
+    });
   });
 
   test("reports corrupt preferences instead of presenting an empty successful load", () => {

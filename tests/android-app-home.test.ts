@@ -25,6 +25,109 @@ const sample: AppScreenOpenRequest = {
   accountsOrigins: ["https://app.takosumi.com"],
 };
 
+const firstProfile = "11111111-1111-4111-8111-111111111111";
+const nextProfile = "22222222-2222-4222-8222-222222222222";
+
+function retryFixture() {
+  const dispatched: AppScreenOpenRequest[] = [];
+  const retired: { profile: string; scope: string }[] = [];
+  const profiles = [firstProfile, nextProfile];
+  const state = { openFails: true, retireFails: false };
+  const appHome = androidAppHomeScreens({
+    opener: createAppScreenOpener({
+      platform: "android",
+      invoke: async <T>(command: string, args?: Record<string, unknown>) => {
+        expect(command).toBe("plugin:app-screen|open");
+        dispatched.push(args?.payload as AppScreenOpenRequest);
+        if (state.openFails) throw new Error("native open refused");
+        return undefined as T;
+      },
+      openExternalUrl: async () => { throw new Error("Unexpected external open"); },
+    }),
+    activeScope: () => work,
+    newProfile: () => profiles.shift()!,
+    async retireProfile(payload) {
+      retired.push(payload);
+      if (state.retireFails) throw new Error("native retirement unconfirmed");
+    },
+  });
+  return { appHome, dispatched, retired, state };
+}
+
+test("a first native open refusal permits retry only after compensating retirement", async () => {
+  const { appHome, dispatched, retired, state } = retryFixture();
+  await expect(appHome.opener.open(sample)).rejects.toThrow("native open refused");
+  expect(retired).toEqual([{ profile: firstProfile, scope: work }]);
+  state.openFails = false;
+  await appHome.opener.open(sample);
+  expect(dispatched.map(({ profile }) => profile)).toEqual([firstProfile, nextProfile]);
+
+  // An error opening another screen cannot close this already-owned profile.
+  state.openFails = true;
+  await expect(appHome.opener.open({ ...sample, key: "app:other:main" })).rejects.toThrow("native open refused");
+  expect(retired).toHaveLength(1);
+  state.openFails = false;
+  await appHome.opener.open(sample);
+  expect(dispatched.at(-1)?.profile).toBe(nextProfile);
+});
+
+test("an unconfirmed first-open retirement keeps the scope blocked until it is confirmed", async () => {
+  const { appHome, dispatched, retired, state } = retryFixture();
+  state.retireFails = true;
+  await expect(appHome.opener.open(sample)).rejects.toThrow("native open refused");
+  await expect(appHome.opener.open(sample)).rejects.toThrow("アプリを閉じて");
+  expect(dispatched).toHaveLength(1);
+  expect(retired).toEqual([{ profile: firstProfile, scope: work }]);
+  await expect(appHome.retire(work)).rejects.toThrow("native retirement unconfirmed");
+  state.retireFails = false;
+  await appHome.retire(work);
+  state.openFails = false;
+  await appHome.opener.open(sample);
+  expect(dispatched.map(({ profile }) => profile)).toEqual([firstProfile, nextProfile]);
+  expect(retired).toEqual(Array.from({ length: 3 }, () => ({ profile: firstProfile, scope: work })));
+});
+
+test("a late launch acknowledgement cannot revive an already retired reservation", async () => {
+  const dispatched = Promise.withResolvers<void>();
+  const lateAck = Promise.withResolvers<void>();
+  const retired = Promise.withResolvers<void>();
+  const openedProfiles: string[] = [];
+  const retiredProfiles: string[] = [];
+  const profiles = [firstProfile, nextProfile];
+  const home = androidAppHomeScreens({
+    opener: createAppScreenOpener({
+      platform: "android",
+      invoke: async <T>(_command: string, args?: Record<string, unknown>) => {
+        openedProfiles.push((args?.payload as AppScreenOpenRequest).profile);
+        if (openedProfiles.length === 1) {
+          dispatched.resolve();
+          await lateAck.promise;
+        }
+        return undefined as T;
+      },
+      openExternalUrl: async () => { throw new Error("Unexpected external open"); },
+    }),
+    activeScope: () => work,
+    newProfile: () => profiles.shift()!,
+    async retireProfile({ profile }) {
+      retiredProfiles.push(profile);
+      await retired.promise;
+    },
+  });
+  const opening = home.opener.open(sample);
+  await dispatched.promise;
+  const firstRetirement = home.retire(work);
+  const secondRetirement = home.retire(work);
+  await expect(home.opener.open(sample)).rejects.toThrow("アプリを閉じて");
+  retired.resolve();
+  await Promise.all([firstRetirement, secondRetirement]);
+  await home.opener.open(sample);
+  lateAck.resolve();
+  await expect(opening).rejects.toThrow("ログインが切り替わりました");
+  expect(openedProfiles).toEqual([firstProfile, nextProfile]);
+  expect(retiredProfiles).toEqual([firstProfile]);
+});
+
 test("Android app home proposes the official instance and preserves a pending platform callback", async () => {
   let payload: string | undefined;
   const bridge: NativeBridge = {

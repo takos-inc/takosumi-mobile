@@ -87,6 +87,7 @@ import {
 } from "./push-routing.ts";
 import { PushSettings } from "./push-settings.tsx";
 import { RunScreen } from "./run-screen.tsx";
+import { reconcileScopedHome } from "./scoped-home.ts";
 import { authorizeRunMutation } from "./security.ts";
 import {
   createDeepLinkOpener,
@@ -119,6 +120,13 @@ interface OpenRouting {
   readonly setRecent: (recent: readonly RecentApp[]) => void;
   readonly pendingAction: () => AppScreenAction | undefined;
   readonly clearPendingAction: () => void;
+}
+
+const homeOwnerScopes = new WeakMap<object, string>();
+
+function rememberHomeOwner<Home extends object>(home: Home, session: MobileSession): Home {
+  homeOwnerScopes.set(home, mobileAccountIdentity(session));
+  return home;
 }
 
 const metrics = [
@@ -190,7 +198,7 @@ function startTakosumiMobile(appHome: boolean) {
   const [pendingAction, setPendingAction] = createSignal<AppScreenAction>();
   const router = createOpenRouter({
     opener,
-    openInApp: (target, options) => launcher.openTarget(target, options),
+    openInApp: (target, options, isCurrent) => launcher.openTarget(target, options, isCurrent),
     openWeb,
     ...(baseBridge.storage ? { store: baseBridge.storage } : {}),
     platform,
@@ -221,6 +229,12 @@ function startTakosumiMobile(appHome: boolean) {
     openWeb,
     openStore,
     setContext: (next) => {
+      const previous = context();
+      if (previous && previous.scope !== next?.scope) {
+        setChooser(undefined);
+        setRecent([]);
+        setPendingAction(undefined);
+      }
       setContext(next);
       // A link that arrived before the session was restored opens now.
       if (next) void deepLinks.sessionReady();
@@ -354,7 +368,11 @@ function renderShell(input: {
       await input.retireAppHomeAccount?.(scope);
       await push.manager.accountScopeRetired(scope);
     },
-    loadHome: appHome ? loadLauncherHome : loadHome,
+    loadHome: async (session) =>
+      rememberHomeOwner(
+        await (appHome ? loadLauncherHome(session) : loadHome(session)),
+        session,
+      ),
     sessionUnlock: {
       restoreMode: "required",
       prompt: {
@@ -381,6 +399,10 @@ function renderShell(input: {
       connectLabel: "Takosumi URL",
       qrActionLabel: "接続QRを読み取る",
       discoveredHeading: "Takosumiが見つかりました",
+      oidcSignInLabel: "ログイン",
+      discoveryDetailsLabel: "ログイン先の詳細",
+      connectRetryLabel: "再試行",
+      connectRetryStatus: "ログイン先に接続できませんでした。",
       homeFallbackTitle: "Takosumi",
       refreshLabel: "更新",
       homeTitle: mobileHomeTitle,
@@ -400,12 +422,14 @@ function renderShell(input: {
     },
     metrics: appHome ? [] : metrics,
     hostActions: appHome ? [] : actions,
-    renderHomeExtra: ({ home, session, openHostRoute }) => (
+    reactiveHomeExtra: true,
+    renderHomeExtra: (context) => (
       <TakosumiControlHome
-        home={home}
-        session={session}
+        home={context.home}
+        session={context.session}
+        recoverHomeSession={context.recoverHomeSession}
         nativeBridge={nativeBridge}
-        openHostRoute={openHostRoute}
+        openHostRoute={context.openHostRoute}
         launcher={launcher}
         opener={opener}
         routing={routing}
@@ -430,6 +454,7 @@ function renderUnsupportedDesktop() {
 function TakosumiControlHome(props: {
   home?: TakosumiMobileHome;
   session: MobileSession;
+  recoverHomeSession: (session: MobileSession) => Promise<void>;
   nativeBridge: NativeBridge;
   openHostRoute: (path: string) => Promise<void>;
   launcher: LauncherController;
@@ -438,20 +463,40 @@ function TakosumiControlHome(props: {
   push: NotificationWiring;
   appHome?: boolean;
 }) {
-  const [current, setCurrent] = createSignal(props.home);
+  const [localHome, setLocalHome] = createSignal<TakosumiMobileHome>();
+  const [refreshedSession, setRefreshedSession] = createSignal<{
+    base: MobileSession;
+    session: MobileSession;
+  }>();
+  const activeSession = createMemo(() => {
+    const refreshed = refreshedSession();
+    return refreshed?.base === props.session ? refreshed.session : props.session;
+  });
+  const current = createMemo(() => {
+    const home = localHome() ?? props.home;
+    return reconcileScopedHome({
+      nextScope: mobileAccountIdentity(props.session),
+      nextHome: home,
+      nextHomeScope: home ? homeOwnerScopes.get(home) : undefined,
+    }).home;
+  });
   const launcherApps = createMemo(() => launcherAppsFromHome(current()));
-  const [activeSession, setActiveSession] = createSignal(props.session);
   const [loading, setLoading] = createSignal(false);
   const [status, setStatus] = createSignal<string>();
   /** The Run screen: a Run id and the dashboard page it mirrors. */
   const [runScreen, setRunScreen] = createSignal<{ readonly runId: string; readonly url: string }>();
 
-  createEffect(() => setCurrent(props.home));
-  createEffect(() => {
-    if (props.appHome) props.routing.setContext(undefined);
-    setActiveSession(props.session);
-  });
-  onCleanup(() => { if (props.appHome) props.routing.setContext(undefined); });
+  createEffect(on(() => [props.home, props.session], () => setLocalHome(undefined)));
+  createEffect(on(() => props.session, () => {
+    setRefreshedSession(undefined);
+  }));
+  createEffect(on(() => mobileAccountIdentity(props.session), () => {
+    props.routing.setContext(undefined);
+    setLoading(false);
+    setStatus(undefined);
+    setRunScreen(undefined);
+  }));
+  onCleanup(() => props.routing.setContext(undefined));
   // Choices, recent apps and last pages follow the current instance/account.
   createEffect(() => {
     const session = activeSession();
@@ -462,7 +507,9 @@ function TakosumiControlHome(props: {
       const known = await readKnownTakosumiOrigins({ store, adapter: productAdapter });
       const context = await openContextFromSession(session, known);
       if (activeSession() === session && (!props.appHome || session.accountId)) props.routing.setContext(context);
-    })().catch(() => props.routing.setContext(undefined));
+    })().catch(() => {
+      if (activeSession() === session) props.routing.setContext(undefined);
+    });
   });
 
   // A tapped notification for this instance and account opens here: a Run in
@@ -529,19 +576,19 @@ function TakosumiControlHome(props: {
     if (props.appHome) return; // The launcher refreshes through loadLauncherHome in the shell.
     setLoading(true);
     setStatus(undefined);
+    const session = activeSession();
     try {
       const home = current();
-      setCurrent(
-        home?.workspace
-          ? await loadWorkspaceHome(
-              activeSession(),
-              workspaceId ?? home.workspace.id,
-              home.workspaces,
-            )
-          : await loadHome(activeSession()),
-      );
+      const refreshed = home?.workspace
+        ? await loadWorkspaceHome(
+            session,
+            workspaceId ?? home.workspace.id,
+            home.workspaces,
+          )
+        : await loadHome(session);
+      if (activeSession() === session) setLocalHome(rememberHomeOwner(refreshed, session));
     } catch (error) {
-      setStatus(mobileErrorMessage(error, "更新できませんでした。"));
+      if (activeSession() === session) setStatus(mobileErrorMessage(error, "更新できませんでした。"));
     } finally {
       setLoading(false);
     }
@@ -549,6 +596,7 @@ function TakosumiControlHome(props: {
 
   async function approve(run: MobileRun): Promise<boolean> {
     setLoading(true);
+    const base = props.session;
     try {
       const input = {
         session: activeSession(),
@@ -568,7 +616,11 @@ function TakosumiControlHome(props: {
         run.type === "restore"
           ? await approveRestoreRun(input)
           : await approveRun(input);
-      setActiveSession(result.session);
+      if (props.session !== base) {
+        setLoading(false);
+        return true;
+      }
+      setRefreshedSession({ base, session: result.session });
       setStatus(
         run.type === "restore"
           ? "復元を承認しました。"
@@ -577,7 +629,7 @@ function TakosumiControlHome(props: {
       await reload();
       return true;
     } catch (error) {
-      setStatus(mobileErrorMessage(error, "承認できませんでした。"));
+      if (props.session === base) setStatus(mobileErrorMessage(error, "承認できませんでした。"));
       setLoading(false);
       return false;
     }
@@ -585,6 +637,7 @@ function TakosumiControlHome(props: {
 
   async function cancel(run: MobileRun): Promise<boolean> {
     setLoading(true);
+    const base = props.session;
     try {
       const result = await cancelRun({
         session: activeSession(),
@@ -600,12 +653,16 @@ function TakosumiControlHome(props: {
             },
           }),
       });
-      setActiveSession(result.session);
+      if (props.session !== base) {
+        setLoading(false);
+        return true;
+      }
+      setRefreshedSession({ base, session: result.session });
       setStatus("キャンセルを受け付けました。");
       await reload();
       return true;
     } catch (error) {
-      setStatus(mobileErrorMessage(error, "キャンセルできませんでした。"));
+      if (props.session === base) setStatus(mobileErrorMessage(error, "キャンセルできませんでした。"));
       setLoading(false);
       return false;
     }
@@ -653,6 +710,7 @@ function TakosumiControlHome(props: {
         installedOnly={props.appHome}
         session={activeSession()}
         apps={launcherApps()}
+        onSessionExpired={props.recoverHomeSession}
         store={props.nativeBridge.storage}
         controller={props.launcher}
         opener={props.opener}

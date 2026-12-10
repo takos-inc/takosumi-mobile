@@ -4,10 +4,12 @@ import {
   createSignal,
   For,
   on,
+  onCleanup,
   onMount,
   Show,
 } from "solid-js";
 import {
+  mobileAccountIdentity,
   mobileErrorMessage,
   type MobilePersistentStore,
   type MobileSession,
@@ -64,10 +66,13 @@ export function AppLauncher(props: {
   readonly clearPendingAction: () => void;
   readonly openStore: (url: string) => Promise<void>;
   readonly copyText?: (text: string) => Promise<void>;
+  /** Refreshes or clears the current session after an app-view 401. */
+  readonly onSessionExpired?: (session: MobileSession) => Promise<void>;
 }) {
   const [screens, setScreens] = createSignal<ReadonlyMap<string, CapsuleAppScreens>>(
     new Map(),
   );
+  const [screenSession, setScreenSession] = createSignal<MobileSession>();
   const [custom, setCustom] = createSignal<readonly CustomAppEntry[]>([]);
   const [loading, setLoading] = createSignal(false);
   /** The app list has been read once, so bar actions can find their app. */
@@ -93,8 +98,15 @@ export function AppLauncher(props: {
   createEffect(
     on(
       () => props.context?.scope,
-      () => {
-        void props.router.recentApps().then(props.setRecent);
+      (scope) => {
+        let current = true;
+        onCleanup(() => { current = false; });
+        props.setRecent([]);
+        if (scope) {
+          void props.router.recentApps().then((recent) => {
+            if (current && props.context?.scope === scope) props.setRecent(recent);
+          });
+        }
       },
     ),
   );
@@ -104,32 +116,80 @@ export function AppLauncher(props: {
     props.apps.map((app) => `${app.capsuleId}:${app.state}`).join("\n"),
   );
   let loadGeneration = 0;
+  let recoveryScope: string | undefined;
+  let recoveryAttempted = false;
   createEffect(
-    on(appsKey, () => {
+    on([appsKey, () => props.session], () => {
       const generation = ++loadGeneration;
+      const controller = new AbortController();
+      let mounted = true;
+      onCleanup(() => {
+        mounted = false;
+        controller.abort();
+      });
       const apps = props.apps;
+      const session = props.session;
+      const sessionIdentity = mobileAccountIdentity(session);
+      if (recoveryScope !== sessionIdentity) {
+        recoveryScope = sessionIdentity;
+        recoveryAttempted = false;
+      }
+      setStatus(undefined);
+      setScreens(new Map());
+      setScreenSession(session);
       if (apps.length === 0) {
-        setScreens(new Map());
+        setLoading(false);
         setReady(true);
         return;
       }
       setLoading(true);
-      void loadAppScreens(props.session, apps)
+      setReady(false);
+      const isCurrentLoad = () =>
+        mounted && generation === loadGeneration &&
+        session === props.session;
+      const reauthenticate = "セッションを更新できませんでした。上部のアカウントから再接続してください。";
+      const beginUnauthorizedRecovery = () => {
+        if (!isCurrentLoad()) return;
+        controller.abort();
+        setScreens(new Map());
+        setLoading(false);
+        if (recoveryAttempted || !props.onSessionExpired) {
+          setStatus(reauthenticate);
+          return;
+        }
+        recoveryAttempted = true;
+        setStatus("セッションを確認しています。");
+        void Promise.resolve()
+          .then(() => isCurrentLoad() ? props.onSessionExpired?.(session) : undefined)
+          .catch(() => undefined)
+          .finally(() => {
+            if (isCurrentLoad()) setStatus(reauthenticate);
+          });
+      };
+      void loadAppScreens(session, apps, {
+        signal: controller.signal,
+        onUnauthorized: beginUnauthorizedRecovery,
+        onScreenLoaded: (capsuleId, view) => {
+          if (!isCurrentLoad()) return;
+          setScreens((current) => new Map(current).set(capsuleId, view));
+        },
+      })
         .then((result) => {
-          if (generation !== loadGeneration) return;
-          setScreens(result.screens);
+          if (!isCurrentLoad()) return;
+          if (result.unauthorized) return;
+          if (result.screens.size > 0) recoveryAttempted = false;
+          setReady(true);
           if (result.failedCapsuleIds.length > 0) {
             setStatus("一部のアプリの画面を読み込めませんでした。");
           }
         })
         .catch((error) => {
-          if (generation !== loadGeneration) return;
+          if (!isCurrentLoad()) return;
           setStatus(mobileErrorMessage(error, "アプリの画面を読み込めませんでした。"));
         })
         .finally(() => {
-          if (generation === loadGeneration) {
+          if (isCurrentLoad()) {
             setLoading(false);
-            setReady(true);
           }
         });
     }),
@@ -139,7 +199,11 @@ export function AppLauncher(props: {
     (previous) =>
       stabilizeLauncherEntries(
         previous,
-        buildLauncherEntries({ apps: props.apps, screens: screens(), custom: custom() }),
+        buildLauncherEntries({
+          apps: props.apps,
+          screens: screenSession() === props.session ? screens() : new Map(),
+          custom: custom(),
+        }),
       ),
     [],
   );
@@ -156,11 +220,13 @@ export function AppLauncher(props: {
   });
 
   async function open(entry: AppLauncherEntry) {
+    if (!entries().includes(entry)) return;
+    const session = props.session;
     setStatus(undefined);
     try {
       await props.router.open(entry);
     } catch (error) {
-      setStatus(mobileErrorMessage(error, `${entry.label} を開けませんでした。`));
+      if (props.session === session) setStatus(mobileErrorMessage(error, `${entry.label} を開けませんでした。`));
     }
   }
 

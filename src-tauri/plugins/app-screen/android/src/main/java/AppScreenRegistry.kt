@@ -80,7 +80,7 @@ internal object AppScreenRegistry {
     fun hasProfile(profile: String): Boolean = entries.values.any { !it.destroyed && it.profile == profile }
 
     fun hasConflictingIsolatedApp(profile: String, scope: String): Boolean = entries.values.any {
-        !it.destroyed && !it.popup && it.profile == profile && it.key.startsWith("app-home:") &&
+        !it.destroyed && !it.popup && it.profile == profile &&
             !ScreenRequest.isIsolatedAppHome(it.key, profile, it.scope?.takeIf { value -> value == scope })
     }
 

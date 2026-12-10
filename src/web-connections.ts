@@ -95,31 +95,62 @@ export function connectionKey(connection: WebConnection): string {
     `web-home:${connection.profile}:${connection.origin}`;
 }
 
+const CONNECTIONS_UNREADABLE = "接続先の保存内容を読み込めませんでした。";
+
+export function inspectWebConnections(storage?: Pick<Storage, "getItem">): {
+  readonly connections: readonly WebConnection[];
+  readonly writable: boolean;
+  readonly source?: { readonly key: string; readonly raw: string | null };
+} {
+  if (!storage) return { connections: [], writable: false };
+  try {
+    const current = storage.getItem(CONNECTIONS_KEY);
+    const legacy = current === null;
+    const raw = legacy ? storage.getItem(LEGACY_CONNECTIONS_KEY) : current;
+    const key = legacy ? LEGACY_CONNECTIONS_KEY : CONNECTIONS_KEY;
+    return { ...inspectConnectionRows(raw, legacy), source: { key, raw } };
+  } catch {
+    return { connections: [], writable: false };
+  }
+}
+
 export function loadWebConnections(storage?: Pick<Storage, "getItem">): readonly WebConnection[] {
   if (!storage) return [];
-  const current = storage.getItem(CONNECTIONS_KEY);
-  return current !== null ? decodeConnections(current) :
-    decodeConnections(storage.getItem(LEGACY_CONNECTIONS_KEY), true);
+  const result = inspectWebConnections(storage);
+  if (!result.writable) throw new Error(CONNECTIONS_UNREADABLE);
+  return result.connections;
 }
 
 export function decodeConnections(raw: string | null, legacy = false): readonly WebConnection[] {
-  if (raw === null) return [];
+  const result = inspectConnectionRows(raw, legacy);
+  if (!result.writable) throw new Error(CONNECTIONS_UNREADABLE);
+  return result.connections;
+}
+
+/** A bad row must not obscure usable profiles or make their source replaceable. */
+function inspectConnectionRows(raw: string | null, legacy: boolean) {
+  let data: unknown;
   try {
-    const data: unknown = JSON.parse(raw);
-    if (!Array.isArray(data) || data.length > 32) throw new Error();
-    const result: WebConnection[] = [];
-    for (const item of data) {
+    data = raw === null ? [] : JSON.parse(raw);
+  } catch {
+    return { connections: [], writable: false };
+  }
+  if (!Array.isArray(data)) return { connections: [], writable: false };
+  const connections: WebConnection[] = [];
+  let writable = data.length <= 32;
+  for (const item of data.slice(0, 32)) {
+    try {
       if (!item || typeof item !== "object" ||
           typeof item.origin !== "string" || typeof item.name !== "string") throw new Error();
       const profile = legacy && item.profile === undefined ? "shared" : item.profile;
       if (typeof profile !== "string") throw new Error();
       const connection = webConnection(item.origin, item.name, profile);
-      if (!result.some((value) => connectionKey(value) === connectionKey(connection))) result.push(connection);
+      if (!connections.some((value) => connectionKey(value) === connectionKey(connection))) connections.push(connection);
+    } catch {
+      writable = false;
     }
-    return result;
-  } catch {
-    throw new Error("接続先の保存内容を読み込めませんでした。");
   }
+  return { connections, writable };
 }
 
 export function webHomeRequest(connection: WebConnection) {

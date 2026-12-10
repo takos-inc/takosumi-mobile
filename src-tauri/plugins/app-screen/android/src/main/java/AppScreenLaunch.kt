@@ -135,9 +135,11 @@ internal data class ScreenRequest(
         private val digestPattern = Regex("[0-9a-f]{64}")
 
         fun isIsolatedAppHome(key: String, profile: String, scope: String?): Boolean {
-            if (profile == AppScreenProfiles.SHARED || !AppScreenProfiles.isValid(profile) ||
-                scope == null || !digestPattern.matches(scope)
-            ) return false
+            return scope != null && digestPattern.matches(scope) && isIsolatedAppHomeKey(key, profile)
+        }
+
+        fun isIsolatedAppHomeKey(key: String, profile: String): Boolean {
+            if (profile == AppScreenProfiles.SHARED || !AppScreenProfiles.isValid(profile)) return false
             val prefix = "app-home:$profile:"
             return key.startsWith(prefix) && digestPattern.matches(key.removePrefix(prefix))
         }
@@ -211,59 +213,59 @@ internal object AppScreenLaunch {
     private const val LAUNCH_PREFERENCES = "com.takosumi.appscreen.launch.v1"
     private const val MAX_REMEMBERED = 64
     private const val TITLE_MAX_LENGTH = 128
-    private const val IN_PROCESS_LAUNCH_MILLIS = 30_000L
-    private data class InProcessLaunch(val request: ScreenRequest, val expiresAt: Long)
-    private val inProcessLaunches = mutableMapOf<String, InProcessLaunch>()
-    private val knownIsolatedAppScopes = mutableMapOf<String, String>()
-    private val retiredIsolatedAppProfiles = mutableSetOf<String>()
+    private val isolatedApps = AppScreenLaunchAuthority<ScreenRequest>(android.os.SystemClock::elapsedRealtime)
+    private val failedIsolatedAppRetirements = mutableSetOf<String>()
 
     /** A shell command may launch one isolated app in this process only. */
     fun allowInProcessLaunch(request: ScreenRequest): Boolean {
         if (request.webHome || request.profile == AppScreenProfiles.SHARED) return true
-        if (!ScreenRequest.isIsolatedAppHome(request.key, request.profile, request.scope)) return false
-        synchronized(inProcessLaunches) {
-            if (request.profile in retiredIsolatedAppProfiles ||
-                knownIsolatedAppScopes[request.profile]?.let { it != request.scope } == true
-            ) return false
-            knownIsolatedAppScopes[request.profile] = requireNotNull(request.scope)
-            inProcessLaunches[request.key] = InProcessLaunch(
-                request,
-                android.os.SystemClock.elapsedRealtime() + IN_PROCESS_LAUNCH_MILLIS,
-            )
-        }
-        return true
+        val scope = request.scope ?: return false
+        if (!ScreenRequest.isIsolatedAppHome(request.key, request.profile, scope) ||
+            AppScreenRegistry.hasConflictingIsolatedApp(request.profile, scope)
+        ) return false
+        return isolatedApps.allow(request.profile, scope, request.key, request)
     }
 
-    fun cancelInProcessLaunch(request: ScreenRequest) {
-        synchronized(inProcessLaunches) { inProcessLaunches.remove(request.key) }
-    }
+    fun cancelInProcessLaunch(request: ScreenRequest) = isolatedApps.cancel(request.key, request)
 
-    fun isRetiredIsolatedAppProfile(profile: String): Boolean =
-        synchronized(inProcessLaunches) { profile in retiredIsolatedAppProfiles }
+    fun isRetiredIsolatedAppProfile(profile: String): Boolean = isolatedApps.isRetired(profile)
 
-    /** Retire only a profile this process opened for this exact scope. */
+    /** Retire this scope's profile, or fence an unregistered profile with no live entry. */
     fun retireIsolatedAppProfile(profile: String, scope: String): Boolean {
         if (!AppScreenProfiles.isValid(profile) || profile == AppScreenProfiles.SHARED ||
             !Regex("[0-9a-f]{64}").matches(scope) ||
+            profile in failedIsolatedAppRetirements ||
             AppScreenRegistry.hasConflictingIsolatedApp(profile, scope)
         ) return false
-        synchronized(inProcessLaunches) {
-            if (knownIsolatedAppScopes[profile] != scope) return false
-            retiredIsolatedAppProfiles.add(profile)
-            inProcessLaunches.entries.removeAll { it.value.request.profile == profile }
+        if (!isolatedApps.retire(profile, scope, AppScreenRegistry.hasProfile(profile))) return false
+        try {
+            AppScreenRegistry.retireIsolatedApps(profile, scope)
+        } catch (_: Exception) {
+            // A view may have detached from the registry before its teardown failed.
+            failedIsolatedAppRetirements.add(profile)
+            return false
         }
-        AppScreenRegistry.retireIsolatedApps(profile, scope)
-        return true
+        return !AppScreenRegistry.hasProfile(profile)
     }
 
     private fun isAuthorizedIsolatedApp(request: ScreenRequest): Boolean {
         if (request.webHome || request.profile == AppScreenProfiles.SHARED) return true
         if (!ScreenRequest.isIsolatedAppHome(request.key, request.profile, request.scope)) return false
-        if (isRetiredIsolatedAppProfile(request.profile)) return false
-        val live = AppScreenRegistry.get(request.key)
-        if (live != null) return live.profile == request.profile && live.scope == request.scope && !live.popup
-        val pending = synchronized(inProcessLaunches) { inProcessLaunches.remove(request.key) } ?: return false
-        return android.os.SystemClock.elapsedRealtime() <= pending.expiresAt && pending.request == request
+        val liveMatches = AppScreenRegistry.get(request.key)?.let {
+            it.profile == request.profile && it.scope == request.scope && !it.popup
+        }
+        return isolatedApps.authorize(request.profile, requireNotNull(request.scope), request.key, request, liveMatches)
+    }
+
+    /** Identify a closed app-home document solely for the reopen-from-home message. */
+    fun isIsolatedAppHomeDocument(intent: Intent?): Boolean {
+        if (intent == null || intent.getBooleanExtra(EXTRA_POPUP, false) ||
+            intent.getBooleanExtra(EXTRA_WEB_HOME, false)
+        ) return false
+        val key = intent.getStringExtra(EXTRA_KEY)
+            ?: intent.data?.takeIf { it.scheme == SCHEME && it.host == HOST }?.getQueryParameter("key")
+            ?: return false
+        return ScreenRequest.isIsolatedAppHomeKey(key, key.substringAfter(':').substringBefore(':'))
     }
 
     /**

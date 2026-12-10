@@ -14,6 +14,16 @@ const initial: WebConnection[] = [
 ];
 const storageScope = new URLSearchParams(location.search).get("empty");
 const preferences = new Map([[CONNECTIONS_KEY, JSON.stringify(initial)]]);
+if (storageScope === "corrupt") {
+  sessionStorage.setItem(`corrupt:${CONNECTIONS_KEY}`, JSON.stringify([initial[0], { name: "Incomplete" }]));
+}
+if (storageScope === "many") {
+  const rows = Array.from({ length: 32 }, (_, index) => ({
+    name: `Work ${index + 1}`, origin: `https://site${index + 1}.example`,
+    profile: `11111111-1111-4111-8111-${String(index + 1).padStart(12, "0")}`,
+  }));
+  sessionStorage.setItem(`many:${CONNECTIONS_KEY}`, JSON.stringify(rows));
+}
 const storage = {
   getItem: (key: string) => storageScope === null ? preferences.get(key) ?? null : sessionStorage.getItem(`${storageScope}:${key}`),
   setItem: (key: string, value: string) => {
@@ -33,6 +43,12 @@ let unlistened = 0;
 const fixture = {
   snapshot: () => ({ opened, clears, saved: JSON.parse(storage.getItem(CONNECTIONS_KEY) ?? "null") }),
   openRequests: () => opened.map(webHomeRequest),
+  changePreferenceSource() {
+    storage.setItem(CONNECTIONS_KEY, JSON.stringify(initial.map(row => ({ ...row, futureField: "keep" }))));
+  },
+  restorePreferenceRead() {
+    storage.setItem(CONNECTIONS_KEY, JSON.stringify(initial));
+  },
   finish(value: unknown) {
     const operation = pending;
     if (!operation) throw new Error("No pending fixture clear");
@@ -88,6 +104,7 @@ declare global { interface Window { resetFixture: typeof fixture } }
 window.resetFixture = fixture;
 render(() => <WebHome
   allowLegacyMobile
+  appHomeHref="?web-client=app"
   permissionPrompts={permissionPrompts()}
   storage={storage}
   open={async (connection) => { opened.push(connection); }}

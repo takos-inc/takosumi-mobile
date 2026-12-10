@@ -27,8 +27,26 @@ export function androidAppHomeScreens(input: {
   readonly retireProfile: (payload: { profile: string; scope: string }) => Promise<void>;
   readonly newProfile?: () => string;
 }) {
-  const profiles = new Map<string, string>();
-  const retiring = new Set<string>();
+  type Profile = {
+    readonly id: string;
+    opening: boolean;
+    dispatched: boolean;
+    opened: boolean;
+    blocked: boolean;
+    retirement?: Promise<void>;
+  };
+  const profiles = new Map<string, Profile>();
+  function retire(scope: string, profile: Profile): Promise<void> {
+    if (profile.retirement) return profile.retirement;
+    profile.blocked = true;
+    profile.retirement = Promise.resolve().then(async () => {
+      if (profile.dispatched) await input.retireProfile({ profile: profile.id, scope });
+      if (profiles.get(scope) === profile) profiles.delete(scope);
+    }).finally(() => {
+      profile.retirement = undefined;
+    });
+    return profile.retirement;
+  }
   const opener: AppScreenOpener = {
     ...input.opener,
     async capabilities() {
@@ -39,28 +57,52 @@ export function androidAppHomeScreens(input: {
     },
     async open(request) {
       const scope = input.activeScope();
-      if (!scope || request.scope !== scope || retiring.has(scope) || !/^[0-9a-f]{64}$/u.test(scope)) {
+      if (!scope || request.scope !== scope || !/^[0-9a-f]{64}$/u.test(scope)) {
         throw new Error("アプリを開くには、このTakosumiにログインしてください。");
       }
-      const profile = profiles.get(scope) ?? (input.newProfile ?? newWebProfile)();
+      const profile = profiles.get(scope) ?? {
+        id: (input.newProfile ?? newWebProfile)(),
+        opening: false,
+        dispatched: false,
+        opened: false,
+        blocked: false,
+      };
+      if (profile.blocked) throw new Error("このログインで開いたアプリを閉じてから、もう一度開いてください。");
+      if (profile.opening) throw new Error("アプリを開いています。");
+      profile.opening = true;
       profiles.set(scope, profile);
-      const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(request.key)));
-      const target = Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
-      if (input.activeScope() !== scope || profiles.get(scope) !== profile || retiring.has(scope)) {
-        throw new Error("ログインが切り替わりました。ホームからもう一度開いてください。");
+      const isCurrent = () => input.activeScope() === scope && profiles.get(scope) === profile && !profile.blocked;
+      const assertCurrent = () => {
+        if (!isCurrent()) throw new Error("ログインが切り替わりました。ホームからもう一度開いてください。");
+      };
+      try {
+        const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(request.key)));
+        const target = Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
+        assertCurrent();
+        profile.dispatched = true;
+        await input.opener.open({ ...request, profile: profile.id, key: `app-home:${profile.id}:${target}` });
+        assertCurrent();
+        profile.opened = true;
+      } catch (error) {
+        // An invoke rejection alone cannot tell us whether a task was launched.
+        if (!profile.opened && profiles.get(scope) === profile && !profile.blocked) {
+          try {
+            await retire(scope, profile);
+          } catch {
+            // Keep the scope blocked until its exact retirement is acknowledged.
+          }
+        }
+        throw error;
+      } finally {
+        profile.opening = false;
       }
-      await input.opener.open({ ...request, profile, key: `app-home:${profile}:${target}` });
     },
   };
   return {
     opener,
     async retire(scope: string) {
       const profile = profiles.get(scope);
-      if (!profile) return;
-      retiring.add(scope);
-      await input.retireProfile({ profile, scope });
-      profiles.delete(scope);
-      retiring.delete(scope);
+      if (profile) await retire(scope, profile);
     },
   };
 }

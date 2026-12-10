@@ -1,6 +1,6 @@
 import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
 import {
-  CONNECTIONS_KEY, OFFICIAL_TAKOSUMI_ORIGIN, connectionKey, loadWebConnections, newWebConnection, type WebConnection,
+  CONNECTIONS_KEY, OFFICIAL_TAKOSUMI_ORIGIN, connectionKey, inspectWebConnections, newWebConnection, type WebConnection,
 } from "./web-connections.ts";
 import { BrowserRecoveryRequired } from "./web-profile-recovery.ts";
 import type { BootstrapStage } from "./fixture-bootstrap.ts";
@@ -27,6 +27,7 @@ export function WebHome(props: {
     try { props.observeBootstrap?.(stage); } catch { /* Diagnostic only. */ }
   };
   observe("home_init");
+  const [connectionsLoaded, setConnectionsLoaded] = createSignal(false);
   const [connections, setConnections] = createSignal<readonly WebConnection[]>([]);
   const [url, setUrl] = createSignal("");
   const [name, setName] = createSignal("");
@@ -44,6 +45,10 @@ export function WebHome(props: {
   let alternateHeading: HTMLHeadingElement | undefined;
   let managementHeading: HTMLHeadingElement | undefined;
   let managementButton: HTMLButtonElement | undefined;
+  let loginButton: HTMLButtonElement | undefined;
+  let clearButton: HTMLButtonElement | undefined;
+  let clearCancel: HTMLButtonElement | undefined;
+  let preferencesSource: ReturnType<typeof inspectWebConnections>["source"];
   let permissionRevision = 0;
   createEffect(() => {
     const prompts = props.permissionPrompts;
@@ -82,33 +87,30 @@ export function WebHome(props: {
   });
   const busy = () => Boolean(opening()) || clearing();
   const locked = () => busy() || clearCandidate() !== undefined;
-  observe("connections_begin");
-  let connectionsLoaded = false;
-  try {
-    setConnections(loadWebConnections(props.storage));
-    connectionsLoaded = true;
-    observe("connections_end");
-  } catch {
-    setError("接続先の保存内容を読み込めませんでした。");
-    observe("connections_failed");
-  }
-  if (connectionsLoaded) {
+  function reloadConnections() {
+    observe("connections_begin");
+    const saved = inspectWebConnections(props.storage);
+    preferencesSource = saved.source;
+    setConnections(saved.connections);
+    setConnectionsLoaded(saved.writable);
+    setError("");
+    observe(saved.writable ? "connections_end" : "connections_failed");
     try {
       const previous = props.storage?.getItem(LAST_OPENED_CONNECTION_KEY);
-      if (connections().some((connection) => connectionKey(connection) === previous)) {
-        setLastOpened(previous ?? undefined);
-      }
+      setLastOpened(saved.connections.some((connection) => connectionKey(connection) === previous)
+        ? previous ?? undefined : undefined);
     } catch { /* The connection list can still be used. */ }
   }
+  reloadConnections();
 
-  const firstSignIn = () => connectionsLoaded && connections().length === 0;
-  const singleSignIn = () => !managing() && connections().length === 1;
+  const firstSignIn = () => connectionsLoaded() && connections().length === 0;
+  const singleSignIn = () => connectionsLoaded() && !managing() && connections().length === 1;
 
   function showManagement(open: boolean) {
-    if (locked()) return;
+    if (!connectionsLoaded() || locked()) return;
     if (!open && setupDetails) setupDetails.open = false;
     setManaging(open);
-    queueMicrotask(() => (open ? managementHeading : managementButton)?.focus());
+    queueMicrotask(() => (open ? managementHeading : firstSignIn() ? loginButton : managementButton)?.focus());
   }
 
   function closeAlternateSignIn() {
@@ -126,9 +128,20 @@ export function WebHome(props: {
   }
 
   function save(next: readonly WebConnection[]): boolean {
+    if (!connectionsLoaded() || !props.storage) return false;
+    // A second window may have written the preferences since this view loaded.
+    const current = inspectWebConnections(props.storage);
+    if (!current.writable || current.source?.key !== preferencesSource?.key ||
+        current.source?.raw !== preferencesSource?.raw) {
+      setManaging(false);
+      reloadConnections();
+      if (current.writable) setError("ログイン先が別の画面で変更されました。もう一度操作してください。");
+      return false;
+    }
     try {
-      if (!props.storage) throw new Error();
-      props.storage.setItem(CONNECTIONS_KEY, JSON.stringify(next));
+      const raw = JSON.stringify(next);
+      props.storage.setItem(CONNECTIONS_KEY, raw);
+      preferencesSource = { key: CONNECTIONS_KEY, raw };
       setConnections(next);
       return true;
     } catch {
@@ -179,7 +192,7 @@ export function WebHome(props: {
   }
 
   function addConnection(input: string, title: string) {
-    if (locked()) return;
+    if (!connectionsLoaded() || locked()) return;
     setError("");
     setRecovery(undefined);
     try {
@@ -197,6 +210,24 @@ export function WebHome(props: {
     }
   }
 
+  function requestClear(connection: WebConnection, button: HTMLButtonElement) {
+    if (locked()) return;
+    setError("");
+    setStatus("");
+    setRecovery(undefined);
+    clearButton = button;
+    setClearCandidate(connection);
+    queueMicrotask(() => clearCancel?.focus());
+  }
+
+  function closeClearConfirmation() {
+    setClearCandidate(undefined);
+    setError("");
+    const previous = clearButton;
+    clearButton = undefined;
+    queueMicrotask(() => previous?.focus());
+  }
+
   async function clearData() {
     const target = clearCandidate();
     const clear = props.clearData;
@@ -208,12 +239,13 @@ export function WebHome(props: {
     try {
       await clear(target);
       if (lastOpened() === connectionKey(target)) rememberLastOpened();
-      setClearCandidate(undefined);
+      closeClearConfirmation();
       setStatus(`${target.name}のサイトデータを消去しました。`);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "保存データを消去できませんでした。");
     } finally {
       setClearing(false);
+      if (clearCandidate()) clearCancel?.focus();
     }
   }
 
@@ -246,9 +278,16 @@ export function WebHome(props: {
     }
   }
 
+  const managementAction = () => (
+    <button class="web-manage" id="connection-management-toggle" type="button" disabled={locked()}
+      ref={(element) => { managementButton = element; }} onClick={() => showManagement(true)}>
+      ログイン先を管理
+    </button>
+  );
+
   return (
     <main class="web-home" classList={{
-      "web-landing": connectionsLoaded,
+      "web-landing": connectionsLoaded(),
       "web-sign-in": firstSignIn(),
       "web-single-sign-in": singleSignIn(),
       "web-managing": managing(),
@@ -267,6 +306,75 @@ export function WebHome(props: {
         </header>
       </Show>
       <section class="web-entry" aria-label="ログイン先">
+        <Show when={firstSignIn()}>
+          <button class="web-primary" type="button" disabled={locked()}
+            ref={(element) => { loginButton = element; }} onClick={() => addConnection(OFFICIAL_TAKOSUMI_ORIGIN, "Takosumi")}>
+            ログイン
+          </button>
+        </Show>
+        <Show when={connectionsLoaded()}>
+          <details class="web-setup" id="connection-setup" hidden={connections().length > 0 && !managing()}
+            ref={(element) => { setupDetails = element; }}
+            onToggle={(event) => {
+              if (event.currentTarget.open && firstSignIn()) alternateHeading?.focus();
+            }}>
+            <summary>{connections().length ? "ログイン先を追加" : "別のTakosumiでログイン"}</summary>
+            <Show when={firstSignIn()}>
+              <button class="web-sign-in-back" type="button" disabled={locked()} onClick={closeAlternateSignIn}>
+                戻る
+              </button>
+              <h1 class="web-alternate-title" tabIndex={-1} ref={(element) => { alternateHeading = element; }}>
+                別のTakosumiでログイン
+              </h1>
+            </Show>
+            <form onSubmit={(event) => { event.preventDefault(); addConnection(url(), name()); }}>
+              <label for="connection-url">TakosumiのURL</label>
+              <input id="connection-url" type="url" required autocomplete="url"
+                placeholder="https://takosumi.example.com" value={url()} disabled={locked()}
+                onInput={(event) => setUrl(event.currentTarget.value)} />
+              <label for="connection-name">名前 <span>（任意）</span></label>
+              <input id="connection-name" type="text" maxlength={80} value={name()}
+                placeholder="自分のTakosumi" disabled={locked()}
+                onInput={(event) => setName(event.currentTarget.value)} />
+              <button class="web-primary" classList={{ "web-secondary": !firstSignIn() }} type="submit" disabled={locked()}
+                ref={() => observe("save_element")}>保存して開く</button>
+            </form>
+            <Show when={firstSignIn() && props.appHomeHref}>
+              <a class="web-app-home-link" href={props.appHomeHref} onClick={(event) => {
+                event.preventDefault();
+                location.replace(props.appHomeHref!);
+              }}>アプリのホームを試す</a>
+            </Show>
+            <Show when={props.allowLegacyMobile}>
+              <details class="web-legacy">
+                <summary>以前のモバイル版</summary>
+                <p class="web-note">この端末に保存した以前のログインは、旧モバイル画面で利用できます。</p>
+                <a href="?web-client=0" onClick={(event) => {
+                  event.preventDefault();
+                  location.replace("?web-client=0");
+                }}>保存済みログインを開く</a>
+              </details>
+            </Show>
+          </details>
+        </Show>
+        <Show when={managing() && props.appHomeHref}>
+          <a class="web-app-home-link" href={props.appHomeHref} onClick={(event) => {
+            event.preventDefault();
+            location.replace(props.appHomeHref!);
+          }}>アプリのホームを試す</a>
+        </Show>
+        <Show when={connectionsLoaded() && connections().length > 1 && !managing()}>
+          {managementAction()}
+        </Show>
+        <Show when={!connectionsLoaded()}>
+          <div class="web-preference-recovery">
+            <p class="web-error" role="alert">ログイン先の保存内容をすべて読み込めませんでした。</p>
+            <Show when={connections().length > 0}>
+              <p class="web-note">読み込めたログイン先は開けます。</p>
+            </Show>
+            <button type="button" class="web-manage" disabled={locked()} onClick={reloadConnections}>再試行</button>
+          </div>
+        </Show>
         <Show when={connections().length}>
           <ul class="web-connections">
             <For each={connections()}>{(connection) => (
@@ -297,12 +405,13 @@ export function WebHome(props: {
                         if (!save(connections().filter((item) => connectionKey(item) !== key))) return;
                         if (lastOpened() === key) rememberLastOpened();
                         if (!connections().length) showManagement(false);
+                        else queueMicrotask(() => managementHeading?.focus());
                       }}>
                       接続先から外す
                     </button>
                     <Show when={props.clearData && connection.profile !== "shared"}>
                       <button class="web-remove" type="button" disabled={locked()}
-                        onClick={() => { setError(""); setStatus(""); setRecovery(undefined); setClearCandidate(connection); }}>
+                        onClick={(event) => requestClear(connection, event.currentTarget)}>
                         保存データを消去…
                       </button>
                     </Show>
@@ -310,11 +419,18 @@ export function WebHome(props: {
                   </details>
                 </Show>
                 <Show when={clearCandidate() && connectionKey(clearCandidate()!) === connectionKey(connection)}>
-                  <section class="web-clear" aria-label={`${connection.name}の保存データ消去の確認`}>
+                  <section class="web-clear" aria-label={`${connection.name}の保存データ消去の確認`}
+                    onKeyDown={(event) => {
+                      if (event.key === "Escape" && !busy()) {
+                        event.preventDefault();
+                        closeClearConfirmation();
+                      }
+                    }}>
                     <h3>{connection.name}の保存データを消去しますか？</h3>
                     <p>この接続先で開いたサイトからログアウトし、Cookie・サイト内の保存内容を消去します。前の画面への復帰も初期化します。接続先の設定は残ります。</p>
                     <p>先にこの接続先の画面をすべて閉じてください。端末へ保存したファイルや、旧モバイル版のログインは対象外です。</p>
-                    <button type="button" disabled={busy()} onClick={() => setClearCandidate(undefined)}>キャンセル</button>
+                    <button type="button" disabled={busy()}
+                      ref={(element) => { clearCancel = element; }} onClick={closeClearConfirmation}>キャンセル</button>
                     <button type="button" disabled={busy()} onClick={() => void clearData()}>
                       {clearing() ? "消去しています…" : "保存データを消去"}
                     </button>
@@ -324,66 +440,8 @@ export function WebHome(props: {
             )}</For>
           </ul>
         </Show>
-        <Show when={firstSignIn()}>
-          <button class="web-primary" type="button" disabled={locked()}
-            onClick={() => addConnection(OFFICIAL_TAKOSUMI_ORIGIN, "Takosumi")}>
-            ログイン
-          </button>
-        </Show>
-        <details class="web-setup" id="connection-setup" hidden={connections().length > 0 && !managing()}
-          ref={(element) => { setupDetails = element; }}
-          onToggle={(event) => {
-            if (event.currentTarget.open && firstSignIn()) alternateHeading?.focus();
-          }}>
-          <summary>{connections().length ? "ログイン先を追加" : "別のTakosumiでログイン"}</summary>
-          <Show when={firstSignIn()}>
-            <button class="web-sign-in-back" type="button" disabled={locked()} onClick={closeAlternateSignIn}>
-              戻る
-            </button>
-            <h1 class="web-alternate-title" tabIndex={-1} ref={(element) => { alternateHeading = element; }}>
-              別のTakosumiでログイン
-            </h1>
-          </Show>
-          <form onSubmit={(event) => { event.preventDefault(); addConnection(url(), name()); }}>
-            <label for="connection-url">TakosumiのURL</label>
-            <input id="connection-url" type="url" required autocomplete="url"
-              placeholder="https://takosumi.example.com" value={url()} disabled={locked()}
-              onInput={(event) => setUrl(event.currentTarget.value)} />
-            <label for="connection-name">名前 <span>（任意）</span></label>
-            <input id="connection-name" type="text" maxlength={80} value={name()}
-              placeholder="自分のTakosumi" disabled={locked()}
-              onInput={(event) => setName(event.currentTarget.value)} />
-            <button class="web-primary" classList={{ "web-secondary": !firstSignIn() }} type="submit" disabled={locked()}
-              ref={() => observe("save_element")}>保存して開く</button>
-          </form>
-          <Show when={firstSignIn() && props.appHomeHref}>
-            <a class="web-app-home-link" href={props.appHomeHref} onClick={(event) => {
-              event.preventDefault();
-              location.replace(props.appHomeHref!);
-            }}>アプリのホームを試す</a>
-          </Show>
-          <Show when={props.allowLegacyMobile}>
-            <details class="web-legacy">
-              <summary>以前のモバイル版</summary>
-              <p class="web-note">この端末に保存した以前のログインは、旧モバイル画面で利用できます。</p>
-              <a href="?web-client=0" onClick={(event) => {
-                event.preventDefault();
-                location.replace("?web-client=0");
-              }}>保存済みログインを開く</a>
-            </details>
-          </Show>
-        </details>
-        <Show when={managing() && props.appHomeHref}>
-          <a class="web-app-home-link" href={props.appHomeHref} onClick={(event) => {
-            event.preventDefault();
-            location.replace(props.appHomeHref!);
-          }}>アプリのホームを試す</a>
-        </Show>
-        <Show when={connections().length > 0 && !managing()}>
-          <button class="web-manage" id="connection-management-toggle" type="button" disabled={locked()}
-            ref={(element) => { managementButton = element; }} onClick={() => showManagement(true)}>
-            ログイン先を管理
-          </button>
+        <Show when={singleSignIn()}>
+          {managementAction()}
         </Show>
       </section>
       <Show when={pendingPermissions().length}>

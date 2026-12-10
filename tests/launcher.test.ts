@@ -100,6 +100,7 @@ test("screens load per app; absent views and denied apps are skipped, failures r
   expect([...result.screens.keys()]).toEqual(["cap_ok"]);
   expect(result.screens.get("cap_ok")?.screens[0]?.url).toBe("https://ok.example/");
   expect([...result.failedCapsuleIds].sort()).toEqual(["cap/slash", "cap_broken"]);
+  expect(result.unauthorized).toBe(false);
   expect(paths.sort()).toEqual([
     "/api/v1/capsules/cap%2Fslash/app",
     "/api/v1/capsules/cap_broken/app",
@@ -107,6 +108,136 @@ test("screens load per app; absent views and denied apps are skipped, failures r
     "/api/v1/capsules/cap_ok/app",
     "/api/v1/capsules/cap_old_host/app",
   ]);
+});
+
+test("an expired session is reported before slow siblings and stops further screen reads", async () => {
+  const apps = Array.from({ length: 8 }, (_, index) => ({
+    capsuleId: `cap_${index}`,
+    label: `App ${index}`,
+    state: "installed",
+  }));
+  const pendingResponses: Array<() => void> = [];
+  const expired = Promise.withResolvers<void>();
+  let reports = 0;
+  const delivered: string[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const capsuleId = new URL(String(input)).pathname.split("/").at(-2)!;
+    if (capsuleId === "cap_0") return new Response(null, { status: 401 });
+    await new Promise<void>((resolve) => pendingResponses.push(resolve));
+    return Response.json({
+      app: {
+        kind: "takosumi.capsule-app@v1",
+        capsuleId,
+        screens: [{ interfaceId: "main", name: "Main", url: "https://a.example/" }],
+      },
+    });
+  }) as typeof fetch;
+  const pending = loadAppScreens(session, apps, {
+    onUnauthorized() {
+      reports += 1;
+      expired.resolve();
+    },
+    onScreenLoaded(capsuleId) { delivered.push(capsuleId); },
+  });
+  await expired.promise;
+  expect(pendingResponses).toHaveLength(5);
+  for (const release of pendingResponses) release();
+  const result = await pending;
+  expect(reports).toBe(1);
+  expect(delivered).toEqual([]);
+  expect(result.unauthorized).toBe(true);
+  expect(result.screens.size).toBe(0);
+});
+
+test("screen views arrive incrementally for every listed app with bounded concurrency", async () => {
+  const apps = Array.from({ length: 101 }, (_, index) => ({
+    capsuleId: `cap_${index}`,
+    label: `App ${index}`,
+    state: "installed",
+  }));
+  const completed: string[] = [];
+  let releaseSlow!: () => void;
+  let slowStarted!: () => void;
+  const started = new Promise<void>((resolve) => { slowStarted = resolve; });
+  let active = 0;
+  let peak = 0;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const path = new URL(String(input)).pathname;
+    const capsuleId = path.split("/").at(-2)!;
+    active += 1;
+    peak = Math.max(peak, active);
+    if (capsuleId === "cap_100") {
+      slowStarted();
+      await new Promise<void>((resolve) => { releaseSlow = resolve; });
+    } else {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    active -= 1;
+    const id = capsuleId.slice(4);
+    return Response.json({
+      app: {
+        kind: "takosumi.capsule-app@v1",
+        capsuleId,
+        screens: [{ interfaceId: "main", name: "Main", url: `https://${id}.example/` }],
+      },
+    });
+  }) as typeof fetch;
+
+  let settled = false;
+  const pending = loadAppScreens(session, apps, {
+    onScreenLoaded: (capsuleId) => completed.push(capsuleId),
+  }).finally(() => { settled = true; });
+  await started;
+  for (let spin = 0; spin < 100 && completed.length < 100; spin += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 1));
+  }
+  expect(completed).toHaveLength(100);
+  expect(settled).toBe(false);
+  expect(peak).toBeLessThanOrEqual(6);
+  releaseSlow();
+  const result = await pending;
+  expect(result.screens.size).toBe(101);
+  expect(completed).toHaveLength(101);
+  expect(result.failedCapsuleIds).toEqual([]);
+  expect(result.unauthorized).toBe(false);
+});
+
+test("a changed session aborts in-flight screen reads before workers schedule more apps", async () => {
+  const apps = Array.from({ length: 30 }, (_, index) => ({
+    capsuleId: `cap_${index}`,
+    label: `App ${index}`,
+    state: "installed",
+  }));
+  const controller = new AbortController();
+  const started: Array<() => void> = [];
+  const pendingResponses: Array<() => void> = [];
+  globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+    started.push(() => undefined);
+    expect(init?.signal).toBe(controller.signal);
+    return new Promise<Response>((resolve) => {
+      pendingResponses.push(() => {
+        const capsuleId = new URL(String(input)).pathname.split("/").at(-2)!;
+        resolve(Response.json({
+          app: {
+            kind: "takosumi.capsule-app@v1",
+            capsuleId,
+            screens: [{ interfaceId: "main", name: "Main", url: "https://a.example/" }],
+          },
+        }));
+      });
+    });
+  }) as typeof fetch;
+  const pending = loadAppScreens(session, apps, { signal: controller.signal });
+  for (let spin = 0; spin < 100 && pendingResponses.length < 6; spin += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  expect(pendingResponses).toHaveLength(6);
+  controller.abort();
+  for (const release of pendingResponses) release();
+  const result = await pending;
+  expect(started).toHaveLength(6);
+  expect(result.screens.size).toBe(0);
+  expect(result.failedCapsuleIds).toEqual([]);
 });
 
 test("the launcher reads the per-app list, or the legacy Workspace Capsules", () => {

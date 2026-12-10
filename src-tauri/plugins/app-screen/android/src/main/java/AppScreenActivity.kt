@@ -46,6 +46,7 @@ import androidx.core.view.WindowInsetsCompat
 import java.io.ByteArrayInputStream
 import java.lang.ref.WeakReference
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * One installed app, shown in a native WebView under a thin bar: the current
@@ -72,6 +73,24 @@ class AppScreenActivity : AppCompatActivity() {
     private var lastExternalDeclinedAt = 0L
     private var lastBrowserViewAt = 0L
     private var lastDownloadPromptAt = 0L
+    private data class BlobExport(
+        val owner: AppScreenRegistry.Entry,
+        val generation: Long,
+        val document: Long,
+        val page: String,
+        val url: String,
+        val name: String,
+        val mime: String,
+        val token: String = "takosumiExport${UUID.randomUUID().toString().replace("-", "")}",
+        var reader: AppScreenBlobReader? = null,
+        val canceled: AtomicBoolean = AtomicBoolean(false),
+        var documentUri: Uri? = null,
+        var awaitingPicker: Boolean = false,
+        var writing: Boolean = false,
+        var startedAt: Long = 0L,
+    )
+    private var blobExport: BlobExport? = null
+    private var downloadDialog: AlertDialog? = null
     // native-observation-begin:fields
     private var nativeObservation: AppScreenObservation? = null
     private var nativeBoundViewIdentity = 0
@@ -137,6 +156,26 @@ class AppScreenActivity : AppCompatActivity() {
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             fileSelection.result(pickedFiles(result.resultCode, result.data))
         }
+    private val createExportDocument =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            val uri = result.data?.data
+            val transfer = blobExport
+            if (transfer == null) {
+                if (result.resultCode == Activity.RESULT_OK && AppScreenDownloadRules.selectedDocument(uri)) {
+                    deleteExportDocument(uri!!)
+                }
+                return@registerForActivityResult
+            }
+            transfer.awaitingPicker = false
+            if (result.resultCode != Activity.RESULT_OK || !AppScreenDownloadRules.selectedDocument(uri)) {
+                cancelBlobExport()
+                return@registerForActivityResult
+            }
+            transfer.documentUri = uri
+            // The picker may deliver its result before onResume. No page
+            // script or provider write begins until this Activity is active.
+            if (resumed) beginBlobTransfer(transfer)
+        }
 
     private fun fileSelectionContext(): AppScreenFileSelection.Context? {
         val current = entry ?: return null
@@ -189,6 +228,9 @@ class AppScreenActivity : AppCompatActivity() {
         // native-observation-end:init
         val parsed = AppScreenLaunch.parse(this, intent)
         if (parsed == null) {
+            if (AppScreenLaunch.isIsolatedAppHomeDocument(intent)) {
+                Toast.makeText(this, "この画面を開くには、Takosumiのホームから開き直してください。", Toast.LENGTH_LONG).show()
+            }
             finishAndRemoveTask()
             return
         }
@@ -238,6 +280,7 @@ class AppScreenActivity : AppCompatActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        cancelBlobExport()
         val parsed = AppScreenLaunch.parse(this, intent) ?: return
         if (parsed.key != request.key || parsed.popup || parsed.profile != request.profile) return
         mediaConsent.cancel()
@@ -273,6 +316,8 @@ class AppScreenActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         resumed = true
+        blobExport?.takeIf { !it.awaitingPicker && it.documentUri != null && it.startedAt == 0L }
+            ?.let { beginBlobTransfer(it) }
         mediaConsent.resumed()
         // native-observation-begin:resume
         nativeRecord(AppScreenObservation.Stage.RESUME)
@@ -281,6 +326,7 @@ class AppScreenActivity : AppCompatActivity() {
 
     override fun onPause() {
         resumed = false
+        if (blobExport?.awaitingPicker != true) cancelBlobExport()
         mediaConsent.paused()
         super.onPause()
         // native-observation-begin:pause
@@ -308,6 +354,8 @@ class AppScreenActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        cancelBlobExport()
+        downloadDialog?.dismiss()
         mediaConsent.cancel()
         externalDialog?.dismiss()
         fileSelection.cancel()
@@ -325,6 +373,7 @@ class AppScreenActivity : AppCompatActivity() {
     /** The registry closed this screen's webview (memory, or a renderer crash). */
     internal fun releaseEvictedWebView(evictedEntry: AppScreenRegistry.Entry) {
         if (entry !== evictedEntry) return
+        cancelBlobExport()
         unbind(evictedEntry)
         entry = null
         evicted = true
@@ -334,6 +383,7 @@ class AppScreenActivity : AppCompatActivity() {
     /** Another activity took over this webview (same app relaunched). */
     internal fun forgetEntry(moved: AppScreenRegistry.Entry) {
         if (entry === moved) {
+            cancelBlobExport()
             mediaConsent.cancel()
             fileSelection.cancel()
             entry = null
@@ -429,12 +479,12 @@ class AppScreenActivity : AppCompatActivity() {
         current.host = this
         webView.webViewClient = ScreenClient(current)
         webView.webChromeClient = ScreenChromeClient(current)
-        webView.setDownloadListener { url, _, _, _, _ ->
+        webView.setDownloadListener { url, _, disposition, mime, length ->
             // A page cannot keep raising download prompts.
             val now = SystemClock.elapsedRealtime()
             if (now - lastDownloadPromptAt >= DOWNLOAD_PROMPT_COOLDOWN_MS) {
                 lastDownloadPromptAt = now
-                confirmExternal(url, download = true, userGesture = true)
+                offerDownload(current, url, disposition, mime, length)
             }
         }
         container.addView(
@@ -455,6 +505,7 @@ class AppScreenActivity : AppCompatActivity() {
     }
 
     private fun unbind(current: AppScreenRegistry.Entry) {
+        cancelBlobExport()
         mediaConsent.cancel()
         fileSelection.cancel()
         val webView = current.webView
@@ -505,6 +556,7 @@ class AppScreenActivity : AppCompatActivity() {
     }
 
     private fun closeScreen() {
+        cancelBlobExport()
         mediaConsent.cancel()
         fileSelection.cancel()
         if (request.popup) finish() else finishAndRemoveTask()
@@ -733,6 +785,166 @@ class AppScreenActivity : AppCompatActivity() {
         ).show()
     }
 
+    private fun exportContextMatches(transfer: BlobExport, requireForeground: Boolean = true): Boolean {
+        val current = entry ?: return false
+        if (blobExport !== transfer || current !== transfer.owner || current.host !== this ||
+            !::request.isInitialized || request.popup || request.webHome || isFinishing || isDestroyed || evicted ||
+            current.webView.url != transfer.page || !current.webView.isAttachedToWindow ||
+            current.resumeState.document != transfer.document || !current.resumeState.canRequestMedia(transfer.page) ||
+            AppScreenProfileData.isClearing(current.profile) ||
+            AppScreenProfileData.generation(this, current.profile) != transfer.generation ||
+            !AppScreenDownloadRules.sameOriginBlob(transfer.url, transfer.page, request.url)
+        ) return false
+        return !requireForeground || (visible && resumed && current.webView.isShown)
+    }
+
+    private fun offerDownload(
+        current: AppScreenRegistry.Entry,
+        url: String,
+        disposition: String?,
+        mime: String?,
+        length: Long,
+    ) {
+        if (url.startsWith("blob:", ignoreCase = true)) {
+            if (blobExport != null || downloadDialog?.isShowing == true) return
+            val page = current.webView.url
+            if (page == null || current !== entry || current.host !== this || !visible || !resumed ||
+                request.popup || request.webHome || !current.resumeState.canRequestMedia(page) ||
+                !AppScreenDownloadRules.sameOriginBlob(url, page, request.url) ||
+                AppScreenProfileData.isClearing(current.profile) ||
+                AppScreenProfileData.generation(this, current.profile) != profileGeneration ||
+                length > AppScreenDownloadRules.MAX_BYTES
+            ) {
+                Toast.makeText(this, "このファイルはこの画面から保存できません", Toast.LENGTH_LONG).show()
+                return
+            }
+            val transfer = BlobExport(
+                current, profileGeneration, current.resumeState.document, page, url,
+                AppScreenDownloadRules.fileName(disposition), AppScreenDownloadRules.mime(mime),
+            )
+            blobExport = transfer
+            downloadDialog = AlertDialog.Builder(this)
+                .setTitle("ファイルを保存")
+                .setMessage("${transfer.name} を保存しますか？（最大16 MB）")
+                .setNegativeButton("キャンセル") { _, _ -> cancelBlobExport() }
+                .setPositiveButton("保存先を選ぶ") { _, _ ->
+                    if (!exportContextMatches(transfer)) {
+                        cancelBlobExport()
+                        return@setPositiveButton
+                    }
+                    val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = transfer.mime
+                        putExtra(Intent.EXTRA_TITLE, transfer.name)
+                    }
+                    transfer.awaitingPicker = true
+                    try {
+                        createExportDocument.launch(intent)
+                    } catch (_: Exception) {
+                        cancelBlobExport()
+                        Toast.makeText(this, "保存先を選べませんでした", Toast.LENGTH_LONG).show()
+                    }
+                }
+                .setOnCancelListener { cancelBlobExport() }
+                .show()
+            return
+        }
+        if (url.startsWith("https://", ignoreCase = true)) {
+            // DownloadListener does not supply the original response, request
+            // method or authenticated body. Opening the link elsewhere is an
+            // explicit separate browser action, not an in-session save.
+            if (externalDialog?.isShowing == true) return
+            externalDialog = AlertDialog.Builder(this)
+                .setTitle("この画面では保存できません")
+                .setMessage("このファイルは別のブラウザで開けます。ログイン状態が異なる場合があります。\n\n$url")
+                .setNegativeButton("キャンセル", null)
+                .setPositiveButton("外部ブラウザで開く") { _, _ -> openExternally(url) }
+                .show()
+            return
+        }
+        Toast.makeText(this, "このファイルはこの画面から保存できません", Toast.LENGTH_LONG).show()
+    }
+
+    private fun beginBlobTransfer(transfer: BlobExport) {
+        if (transfer.startedAt != 0L || transfer.documentUri == null) return
+        if (!exportContextMatches(transfer)) {
+            cancelBlobExport()
+            return
+        }
+        transfer.startedAt = SystemClock.elapsedRealtime()
+        val reader = AppScreenBlobReader(
+            transfer.owner.webView, transfer.url, transfer.page, request.url, transfer.token,
+            valid = { exportContextMatches(transfer) },
+            complete = { data -> saveBlobExport(transfer, data) },
+            failed = { failBlobExport(transfer) },
+        )
+        transfer.reader = reader
+        reader.start()
+    }
+
+    private fun saveBlobExport(transfer: BlobExport, data: ByteArray) {
+        val uri = transfer.documentUri ?: return failBlobExport(transfer)
+        if (!exportContextMatches(transfer)) return failBlobExport(transfer)
+        transfer.writing = true
+        Thread {
+            var written = false
+            try {
+                contentResolver.openOutputStream(uri, "w")?.use { output ->
+                    var offset = 0
+                    while (offset < data.size && !transfer.canceled.get()) {
+                        val count = minOf(32 * 1024, data.size - offset)
+                        output.write(data, offset, count)
+                        offset += count
+                    }
+                    output.flush()
+                    written = offset == data.size && !transfer.canceled.get()
+                }
+            } catch (_: Exception) { /* The owned partial document is removed below. */ }
+            if (!written || transfer.canceled.get()) deleteExportDocument(uri)
+            runOnUiThread {
+                if (blobExport === transfer) {
+                    blobExport = null
+                    if (written && !transfer.canceled.get() && exportCompletedContext(transfer)) {
+                        Toast.makeText(this, "保存しました", Toast.LENGTH_SHORT).show()
+                    } else {
+                        if (written) deleteExportDocument(uri)
+                        Toast.makeText(this, "保存できませんでした", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        }.start()
+    }
+
+    private fun exportCompletedContext(transfer: BlobExport): Boolean =
+        !isFinishing && !isDestroyed && visible && resumed && entry === transfer.owner &&
+            transfer.owner.host === this && transfer.owner.webView.url == transfer.page &&
+            transfer.owner.resumeState.document == transfer.document &&
+            !AppScreenProfileData.isClearing(transfer.owner.profile) &&
+            AppScreenProfileData.generation(this, transfer.owner.profile) == transfer.generation
+
+    private fun failBlobExport(transfer: BlobExport) {
+        if (blobExport !== transfer) return
+        cancelBlobExport()
+        if (visible && resumed && !isFinishing) {
+            Toast.makeText(this, "ファイルを保存できませんでした", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun cancelBlobExport() {
+        val transfer = blobExport ?: return
+        blobExport = null
+        transfer.canceled.set(true)
+        transfer.reader?.cancel()
+        downloadDialog?.dismiss()
+        downloadDialog = null
+        if (!transfer.writing) transfer.documentUri?.let { deleteExportDocument(it) }
+    }
+
+    private fun deleteExportDocument(uri: Uri) {
+        if (!AppScreenDownloadRules.selectedDocument(uri)) return
+        try { contentResolver.delete(uri, null, null) } catch (_: Exception) { /* Provider may deny cleanup. */ }
+    }
+
     /**
      * Ask before leaving the app. Without a user gesture, a page that was just
      * declined cannot ask again for a few seconds (no prompt loops).
@@ -910,6 +1122,7 @@ class AppScreenActivity : AppCompatActivity() {
 
         override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
             if (view !== entry?.webView) return
+            cancelBlobExport()
             if (bound.isWebHomeRoot(url)) {
                 bound.failedHomeDocument = false
             }
@@ -958,6 +1171,7 @@ class AppScreenActivity : AppCompatActivity() {
             // Subresources and rendered HTTP error responses do not turn a
             // successful main document into a failed navigation.
             if (view === entry?.webView && request.isForMainFrame) {
+                cancelBlobExport()
                 if (bound.isWebHomeRoot(request.url.toString())) {
                     bound.failedHomeDocument = true
                 }
@@ -984,6 +1198,7 @@ class AppScreenActivity : AppCompatActivity() {
          */
         override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
             if (view !== entry?.webView) return
+            if (blobExport?.page != url) cancelBlobExport()
             mediaConsent.pageChanged(url)
             fileSelection.pageChanged(url)
             if (url != null && !isAllowedCommittedUrl(url, bound.origins)) {
@@ -1027,6 +1242,7 @@ class AppScreenActivity : AppCompatActivity() {
 
         override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
             if (view === entry?.webView) {
+                cancelBlobExport()
                 mediaConsent.cancel()
                 fileSelection.cancel()
                 if (bound.isWebHomeRoot(error.url)) bound.failedHomeDocument = true

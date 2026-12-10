@@ -93,22 +93,29 @@ class AppScreenPlugin(private val activity: Activity) : Plugin(activity) {
 
     @Command
     fun open(invoke: Invoke) {
-        val request = screenRequestOrReject(invoke) ?: return
-        if (AppScreenProfileData.isClearing(request.profile)) {
-            invoke.reject("この接続先の保存データを消去しています。")
-            return
-        }
-        try {
-            AppScreenLaunch.remember(activity, request)
-            if (!AppScreenLaunch.allowInProcessLaunch(request)) {
-                invoke.reject("This isolated app session is no longer available.")
-                return
+        activity.runOnUiThread {
+            val request = try {
+                screenRequestOrReject(invoke)
+            } catch (_: Exception) {
+                invoke.reject("The app screen could not be opened.")
+                return@runOnUiThread
+            } ?: return@runOnUiThread
+            if (AppScreenProfileData.isClearing(request.profile)) {
+                invoke.reject("この接続先の保存データを消去しています。")
+                return@runOnUiThread
             }
-            activity.startActivity(AppScreenLaunch.documentIntent(activity, request))
-            invoke.resolve()
-        } catch (_: Exception) {
-            AppScreenLaunch.cancelInProcessLaunch(request)
-            invoke.reject("The app screen could not be opened.")
+            try {
+                AppScreenLaunch.remember(activity, request)
+                if (!AppScreenLaunch.allowInProcessLaunch(request)) {
+                    invoke.reject("This isolated app session is no longer available.")
+                    return@runOnUiThread
+                }
+                activity.startActivity(AppScreenLaunch.documentIntent(activity, request))
+                invoke.resolve()
+            } catch (_: Exception) {
+                AppScreenLaunch.cancelInProcessLaunch(request)
+                invoke.reject("The app screen could not be opened.")
+            }
         }
     }
 
