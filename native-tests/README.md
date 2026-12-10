@@ -630,7 +630,7 @@ must match the actual Cargo output byte for byte. SDK signature/manifest tools,
 ZIP CRC and tracked-source preservation are required. Only `whole-app-proof.json`
 is uploaded; the APK, generated debug key and Firebase configuration are not.
 The first whole-App debug APK build passed in
-[CI43236148268](https://github.com/tako0614/takosumi-mobile/actions/runs/43236148268/job/131244314392).
+[CI43236148268](https://github.com/takos-inc/takosumi-mobile/actions/runs/43236148268/job/131244314392).
 Its private fixture package had actual min/target SDK 28/36 and four x86_64 ELF
 libraries; SDK signature/manifest/resource checks and Cargo byte identity passed.
 Only the proof JSON was retained, so the APK cannot be independently downloaded

@@ -2178,7 +2178,7 @@ are still killed, the kill goes leaves first, forks reported after the
 freeze are looked at (or make the run incomplete), a reused parent pid
 pulls in no children, base's macOS socket template, and two test
 hardenings. That revision passed in `bc9fd69`'s
-[CI run 42400222011](https://github.com/tako0614/takosumi-mobile/actions/runs/42400222011):
+[CI run 42400222011](https://github.com/takos-inc/takosumi-mobile/actions/runs/42400222011):
 9/9 jobs, fourteen guard self-tests and six adapter tests. The App-death
 case reported `rootExit: -9`, a complete receipt, no remaining process and
 no cleanup errors. These are runner/component results, not an actual macOS
@@ -2753,7 +2753,7 @@ accepted the site's own uniform Loading backdrop, corrected by 03b33c3.
 The embedded product-browser sandbox smoke passed. The packaged fixture's
 anonymous Excalidraw and Photopea home/profile flows each passed all three
 launches with normal inner/outer receipts in
-[CI43202312305](https://github.com/tako0614/takosumi-mobile/actions/runs/43202312305).
+[CI43202312305](https://github.com/takos-inc/takosumi-mobile/actions/runs/43202312305).
 This is local debug bundle evidence. Intermittent unbundled Photopea helper
 retirement failures remain unresolved; these passes do not establish their
 repair or qualify signing/distribution. On a prepared Mac with at least
@@ -2836,7 +2836,7 @@ configuration or an engine-selection decision.
 ## Windows same-App recovery fixture
 
 The synthetic-site, same-running-App Windows recovery case passed all six
-required cases in [CI43218039839](https://github.com/tako0614/takosumi-mobile/actions/runs/43218039839/job/131182189815).
+required cases in [CI43218039839](https://github.com/takos-inc/takosumi-mobile/actions/runs/43218039839/job/131182189815).
 The W3 job runs a separate fresh case with `--recover`, the same sandboxed
 browser and the existing fixture TLS setup. It accepts no
 restart/reset, real-site, installed-package or unsandboxed mode combination.

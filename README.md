@@ -90,7 +90,7 @@ Its guard/adapter are covered by M2 component tests. The explicit
 [macOS actual App fixture (M3)](native-tests/cef-candidate/README.md#macos-actual-app-fixture-m3)
 adds the shared home/profile flow on macOS 14+; its native qualification is
 limited to anonymous Excalidraw/Photopea fixtures. Both passed all three
-launches in [CI43195505965](https://github.com/tako0614/takosumi-mobile/actions/runs/43195505965).
+launches in [CI43195505965](https://github.com/takos-inc/takosumi-mobile/actions/runs/43195505965).
 The intermittent ordinary-shutdown failure remains unresolved: a later
 unbundled Photopea run returned normally from the browser root but left
 helpers requiring forced cleanup.
@@ -99,7 +99,7 @@ places that browser and guard in the Tauri App's own resources. The local
 debug `.app` builds and embedded product-browser sandbox smoke passed.
 Packaged Excalidraw and Photopea each passed the three-launch home/profile
 flow with normal inner/outer receipts in
-[CI43202312305](https://github.com/tako0614/takosumi-mobile/actions/runs/43202312305).
+[CI43202312305](https://github.com/takos-inc/takosumi-mobile/actions/runs/43202312305).
 Signing and distribution remain separate release work.
 
 On Linux/Windows with `desktop-cef`, opening a saved connection after its browser
@@ -113,13 +113,13 @@ the crash may be lost. Ordinary open, clear and quit keep their stricter normal
 exit checks. This recovery applies to a browser tracked by the still-running
 App; it does not qualify recovery after an App/OS crash. macOS and mobile do not
 advertise this command. The synthetic-site Windows same-App browser-fault
-case passed in [CI43218039839](https://github.com/tako0614/takosumi-mobile/actions/runs/43218039839/job/131182189815).
+case passed in [CI43218039839](https://github.com/takos-inc/takosumi-mobile/actions/runs/43218039839/job/131182189815).
 Installed-package recovery and interrupted-write integrity remain unqualified.
 
 The ordinary Windows product entry now returns through the event loop before
 exiting, as the actual-App fixture already does, allowing remaining shell
 WebView2 controllers to drop. The unsigned installed-product smoke passed in
-[CI43272033643](https://github.com/tako0614/takosumi-mobile/actions/runs/43272033643/job/131370792374):
+[CI43272033643](https://github.com/takos-inc/takosumi-mobile/actions/runs/43272033643/job/131370792374):
 eight seconds up, normal App exit and an empty job within the original ten-second
 bound. The prior four-process remainder is absent in this run. This is a bounded
 first-launch/close check; distribution and updates remain release work.
