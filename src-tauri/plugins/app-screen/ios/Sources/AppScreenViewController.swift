@@ -562,6 +562,24 @@ final class AppScreenNavigator: NSObject, WKNavigationDelegate, WKUIDelegate {
         let url = navigationAction.request.url
         // A nil target frame is a new window; it is judged as a main frame.
         let mainFrame = navigationAction.targetFrame?.isMainFrame ?? true
+        if url?.scheme == "takosumi", url?.host == "pin-app" {
+            decisionHandler(.cancel)
+#if DEBUG
+            // A page script, iframe or new window cannot enroll a shortcut.
+            if navigationAction.targetFrame?.isMainFrame == true,
+               navigationAction.sourceFrame.isMainFrame,
+               navigationAction.navigationType == .linkActivated,
+               (navigationAction.request.httpMethod ?? "GET").uppercased() == "GET",
+               let url = url {
+                let source = navigationAction.sourceFrame.securityOrigin
+                let sourceOrigin = AppScreenPolicy.mediaCaptureOrigin(
+                    scheme: source.protocol, host: source.host, port: source.port)
+                screen?.offerHomeShortcut(url, sourceOrigin: sourceOrigin,
+                                          webView: webView, navigator: self)
+            }
+#endif
+            return
+        }
         if #available(iOS 14.5, *), navigationAction.shouldPerformDownload,
            screen?.isWebHomeDownloadScreen(webView, navigator: self) == true {
             decisionHandler(canDownload(webView, target: url, sourceOrigin: downloadOrigin(navigationAction.sourceFrame),
@@ -886,6 +904,47 @@ final class AppScreenCoordinator {
     private var visibleKeys: Set<String> = []
     private weak var screen: AppScreenViewController?
 
+#if DEBUG
+    private var shortcutObservers: [NSObjectProtocol] = []
+
+    private init() {
+        for name in [AppScreenHomeShortcutStore.notification, UIApplication.didBecomeActiveNotification] {
+            shortcutObservers.append(NotificationCenter.default.addObserver(
+                forName: name, object: nil, queue: .main) { [weak self] _ in
+                    self?.drainPendingShortcut()
+                })
+        }
+        DispatchQueue.main.async { [weak self] in self?.drainPendingShortcut() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.drainPendingShortcut() }
+    }
+
+    private func shortcutPresenter() -> UIViewController? {
+        let windows = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .filter { $0.activationState == .foregroundActive }
+            .flatMap(\.windows)
+        return windows.first(where: \.isKeyWindow)?.rootViewController
+            ?? UIApplication.shared.windows.first { $0.windowScene == nil && $0.isKeyWindow }?.rootViewController
+    }
+
+    func drainPendingShortcut() {
+        guard UIApplication.shared.applicationState == .active,
+              let presenter = shortcutPresenter() else { return }
+        guard let record = AppScreenHomeShortcutStore.takePending(),
+              let root = URL(string: record.root), let launch = record.launchURL else { return }
+        let request = AppScreenRequest(key: record.key, url: root, title: record.name,
+                                       webHome: true, profile: record.profile)
+        do {
+            try open(request, from: presenter, initialTarget: launch)
+        } catch {
+            // An unavailable/clearing profile never falls back to another one.
+        }
+    }
+
+#else
+    private init() {}
+#endif
+
     func clearProfile(_ profile: String, key: String, completion: @escaping (Error?) -> Void) {
         func error(_ message: String) -> NSError {
             NSError(domain: "com.takosumi.appscreen", code: -1, userInfo: [NSLocalizedDescriptionKey: message])
@@ -904,6 +963,7 @@ final class AppScreenCoordinator {
         store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) {
             do {
                 try AppScreenResume.clearWebHome(key: key)
+                AppScreenHomeShortcutStore.remove(profile: profile, key: key)
                 self.isolatedStores.removeValue(forKey: profile)
                 self.isolatedPools.removeValue(forKey: profile)
                 self.clearingProfiles.remove(profile)
@@ -915,12 +975,20 @@ final class AppScreenCoordinator {
         }
     }
 
-    func open(_ request: AppScreenRequest, from presenter: UIViewController) throws {
+    func open(_ request: AppScreenRequest, from presenter: UIViewController,
+              initialTarget: URL? = nil) throws {
         // A Takosumi page outside sign-in (the dashboard, account pages) never
         // runs in an app screen.
         guard AppScreenPolicy.isInScreen(request.url.absoluteString, origins: request.origins) else {
             BrowserView.present(request.url, from: presenter)
             return
+        }
+        if let target = initialTarget {
+            guard request.webHome, AppScreenPolicy.origin(of: target.absoluteString) == request.appOrigin,
+                  AppScreenPolicy.isLaunchable(target.absoluteString) else {
+                throw NSError(domain: "com.takosumi.appscreen", code: -1,
+                              userInfo: [NSLocalizedDescriptionKey: "Shortcut target is invalid."])
+            }
         }
         let existing = sessions[request.key]
         guard AppScreenPolicy.isWebProfile(request.profile), existing == nil || existing?.profile == request.profile else {
@@ -928,9 +996,12 @@ final class AppScreenCoordinator {
                           userInfo: [NSLocalizedDescriptionKey: "A live screen cannot change its browsing profile."])
         }
         let configuration = try makeConfiguration(profile: request.profile)
+#if DEBUG
+        if request.webHome { configuration.applicationNameForUserAgent = "TakosumiHomeShortcut/1" }
+#endif
         // A live page is kept when the app is reopened (resume) or opened with
         // its own launch URL, for the same (instance, account).
-        let keep = existing != nil && existing?.webView.url != nil && existing?.scope == request.scope &&
+        let keep = initialTarget == nil && existing != nil && existing?.webView.url != nil && existing?.scope == request.scope &&
             (request.resume || existing?.launchURL == request.url)
         let session = existing ?? makeSession(key: request.key, popup: false, configuration: configuration)
         session.profile = request.profile
@@ -955,7 +1026,7 @@ final class AppScreenCoordinator {
         session.navigator.witnessOpen(reused: existing != nil, kept: keep, resume: request.resume)
 #endif
         if !keep {
-            let start = (request.resume ? AppScreenResume.recall(request) : nil) ?? request.url
+            let start = initialTarget ?? (request.resume ? AppScreenResume.recall(request) : nil) ?? request.url
 #if DEBUG
             session.navigator.witnessRequestStart(start, initial: request.url, reused: existing != nil, resume: request.resume)
             let navigation = session.webView.load(URLRequest(url: start))
@@ -1489,6 +1560,42 @@ final class AppScreenViewController: UIViewController {
         if let scene = window.windowScene, scene.activationState != .foregroundActive { return false }
         return session.webView === webView && session.navigator === navigator
     }
+
+#if DEBUG
+    /// Only the visible management page may register an app. WebKit's current
+    /// URL covers a same-document SPA route; the source frame supplies origin.
+    /// The link supplies identifiers and a label; the original root/profile come
+    /// from the native session, never from Web content.
+    func offerHomeShortcut(_ url: URL, sourceOrigin: String?,
+                           webView: WKWebView, navigator: AppScreenNavigator) {
+        guard #available(iOS 17.0, *), !session.popup, session.webHome,
+              isCurrentVisibleWebView(webView, navigator: navigator), canPresent(), !webView.isLoading,
+              let root = session.launchURL?.absoluteString,
+              sourceOrigin == AppScreenPolicy.origin(of: root),
+              let committed = webView.url?.absoluteString,
+              let item = AppScreenPolicy.homeShortcutEnrollment(
+                url.absoluteString, committedPage: committed, homeRoot: root) else { return }
+        let alert = UIAlertController(title: "ショートカットに保存",
+                                      message: "\(item.name) をこの接続先のショートカットとして保存しますか？",
+                                      preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "キャンセル", style: .cancel))
+        alert.addAction(UIAlertAction(title: "保存", style: .default) { [weak self] _ in
+            guard let self = self, self.session.webHome, self.session.launchURL?.absoluteString == root,
+                  self.session.webView.url?.absoluteString == committed, !self.session.webView.isLoading,
+                  self.isCurrentVisibleWebView(webView, navigator: navigator),
+                  AppScreenHomeShortcutStore.enroll(root: root, key: self.session.key,
+                      profile: self.session.profile, capsule: item.capsule,
+                      screen: item.screen, name: item.name) != nil else { return }
+            let help = UIAlertController(title: "保存しました",
+                message: "ショートカットアプリで「Open Takosumi App」を選び、\(item.name) を指定してから「ホーム画面に追加」してください。",
+                preferredStyle: .alert)
+            help.addAction(UIAlertAction(title: "OK", style: .default))
+            self.present(help, animated: true)
+        })
+        present(alert, animated: true)
+    }
+
+#endif
 
     func presentPopup(configuration: WKWebViewConfiguration, origins: AppScreenOrigins?) -> WKWebView? {
         guard canPresent() else { return nil }

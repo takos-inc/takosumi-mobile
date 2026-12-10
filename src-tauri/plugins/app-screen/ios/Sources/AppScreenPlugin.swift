@@ -239,6 +239,9 @@ final class AppScreenPlugin: Plugin {
 
 @_cdecl("init_plugin_app_screen")
 func initPlugin() -> Plugin {
+#if DEBUG
+    _ = AppScreenCoordinator.shared
+#endif
     let plugin = AppScreenPlugin()
     AppScreenActions.plugin = plugin
     return plugin
