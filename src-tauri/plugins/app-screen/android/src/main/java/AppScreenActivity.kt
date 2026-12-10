@@ -6,9 +6,12 @@ import android.content.ActivityNotFoundException
 import android.content.ContentResolver
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.net.Uri
 import android.net.http.SslError
 import android.os.Bundle
@@ -101,7 +104,7 @@ class AppScreenActivity : AppCompatActivity() {
     private lateinit var backButton: TextView
     private lateinit var progress: ProgressBar
     private var webHomeRoot: LinearLayout? = null
-    private var webHomeControls: LinearLayout? = null
+    private var webHomeMenu: TextView? = null
 
     private val mediaConsent: AppScreenMediaConsent by lazy {
         AppScreenMediaConsent(
@@ -635,7 +638,7 @@ class AppScreenActivity : AppCompatActivity() {
         setTaskDescription(ActivityManager.TaskDescription(label, icon, BAR_COLOR))
     }
 
-    private fun showMenu(anchor: View) {
+    internal fun screenMenu(anchor: View): PopupMenu {
         val menu = PopupMenu(this, anchor)
         if (usesCompactControls()) {
             val page = entry?.let { current ->
@@ -646,7 +649,10 @@ class AppScreenActivity : AppCompatActivity() {
             val site = AppScreenPolicy.displayHost(page)
             menu.menu.add(0, MENU_SITE, 0, "表示中のサイト: $site").isEnabled = false
         }
-        if (usesCompactControls()) menu.menu.add(0, MENU_RELOAD, 0, "再読み込み")
+        if (usesCompactControls()) {
+            menu.menu.add(0, MENU_HOME, 1, "Takosumiホーム")
+            menu.menu.add(0, MENU_RELOAD, 1, "再読み込み")
+        }
         menu.menu.add(0, MENU_SHARE, 1, "共有")
         menu.menu.add(0, MENU_BROWSER_VIEW, 1, "アプリ内ブラウザで開く")
         menu.menu.add(0, MENU_BROWSER, 2, "外部ブラウザで開く")
@@ -664,6 +670,7 @@ class AppScreenActivity : AppCompatActivity() {
         menu.menu.add(0, MENU_CLOSE, 7, "閉じる")
         menu.setOnMenuItemClickListener { item ->
             when (item.itemId) {
+                MENU_HOME -> if (request.webHome) goToWebHome() else switchApps()
                 MENU_RELOAD -> entry?.webView?.reload()
                 MENU_SHARE -> share()
                 MENU_BROWSER_VIEW -> openBrowserView(AppScreenRules.shareable(currentUrl() ?: appRequest().url))
@@ -676,7 +683,7 @@ class AppScreenActivity : AppCompatActivity() {
             }
             true
         }
-        menu.show()
+        return menu
     }
 
     /**
@@ -1350,22 +1357,23 @@ class AppScreenActivity : AppCompatActivity() {
         container = FrameLayout(this).apply { setBackgroundColor(if (dark) BAR_COLOR else Color.WHITE) }
         if (compact) {
             webHomeRoot = root
-            root.addView(container, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-            // Reserve the strip below content so progress never covers a page or shifts its layout.
-            root.addView(progress, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(2)))
-            val controls = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.END or Gravity.CENTER_VERTICAL
-                setBackgroundColor(if (dark) WEB_HOME_CONTROLS_DARK else WEB_HOME_CONTROLS_LIGHT)
-                setPadding(dp(8), 0, dp(8), 0)
+            val content = FrameLayout(this).apply {
+                addView(container, FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT,
+                ))
+                addView(progress, FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(2), Gravity.TOP,
+                ))
             }
-            webHomeControls = controls
-            val controlColor = if (dark) WEB_HOME_FOREGROUND_DARK else WEB_HOME_FOREGROUND_LIGHT
-            controls.addView(barButton("⌂", "Takosumiホーム", controlColor) {
-                if (request.webHome) goToWebHome() else switchApps()
+            val menu = barButton("⋮", "メニュー") { screenMenu(it).show() }.apply {
+                elevation = dp(2).toFloat()
+            }
+            webHomeMenu = menu
+            content.addView(menu, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP or Gravity.END).apply {
+                topMargin = dp(8)
+                marginEnd = dp(8)
             })
-            controls.addView(barButton("⋮", "メニュー", controlColor) { showMenu(it) })
-            root.addView(controls, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
+            root.addView(content, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         } else {
             val bar = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -1400,7 +1408,7 @@ class AppScreenActivity : AppCompatActivity() {
             }
             bar.addView(backButton)
             bar.addView(barButton("↻", "再読み込み") { entry?.webView?.reload() })
-            bar.addView(barButton("⋮", "メニュー") { showMenu(it) })
+            bar.addView(barButton("⋮", "メニュー") { screenMenu(it).show() })
             root.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
             root.addView(progress, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(2)))
             root.addView(container, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
@@ -1443,17 +1451,21 @@ class AppScreenActivity : AppCompatActivity() {
 
     private fun updateWebHomePalette(config: Configuration) {
         val root = webHomeRoot ?: return
-        val controls = webHomeControls ?: return
+        val menu = webHomeMenu ?: return
         val dark = isWebHomeDark(config)
         root.setBackgroundColor(if (dark) BAR_COLOR else Color.WHITE)
         container.setBackgroundColor(if (dark) BAR_COLOR else Color.WHITE)
-        controls.setBackgroundColor(if (dark) WEB_HOME_CONTROLS_DARK else WEB_HOME_CONTROLS_LIGHT)
         val foreground = if (dark) WEB_HOME_FOREGROUND_DARK else WEB_HOME_FOREGROUND_LIGHT
-        for (index in 0 until controls.childCount) {
-            (controls.getChildAt(index) as? TextView)?.setTextColor(foreground)
+        val surface = if (dark) WEB_HOME_CONTROLS_DARK else WEB_HOME_CONTROLS_LIGHT
+        menu.setTextColor(foreground)
+        val circle = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(surface)
         }
+        val ripple = ColorStateList.valueOf((foreground and 0x00ffffff) or 0x26000000)
+        menu.background = RippleDrawable(ripple, circle, null)
         window.statusBarColor = if (dark) BAR_COLOR else Color.WHITE
-        window.navigationBarColor = if (dark) WEB_HOME_CONTROLS_DARK else WEB_HOME_CONTROLS_LIGHT
+        window.navigationBarColor = if (dark) BAR_COLOR else Color.WHITE
         WindowCompat.getInsetsController(window, root).apply {
             isAppearanceLightStatusBars = !dark
             isAppearanceLightNavigationBars = !dark
@@ -1479,6 +1491,7 @@ class AppScreenActivity : AppCompatActivity() {
         const val MENU_CHOOSE = 8
         const val MENU_RELOAD = 9
         const val MENU_SITE = 10
+        const val MENU_HOME = 11
         val BAR_COLOR = Color.parseColor("#151517")
         val FOREGROUND = Color.parseColor("#F5F5F6")
         val WEB_HOME_CONTROLS_LIGHT = Color.parseColor("#F7F7F8")

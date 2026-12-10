@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.os.Bundle
 import android.os.SystemClock
 import android.net.http.SslError
+import android.view.View
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.webkit.SslErrorHandler
@@ -41,6 +42,37 @@ class ProfileResetActivityTest {
     }
 
     private fun entry(key: String): AppScreenRegistry.Entry = main { requireNotNull(AppScreenRegistry.get(key)) }
+
+    @Test fun compactMenuDoesNotReserveABrowserBar() {
+        val profile = UUID.randomUUID().toString()
+        val page = "https://127.0.0.1:1/"
+        val key = ScreenRequest.webHomeKey(page, profile)
+        val request = ScreenRequest(key, page, "Layout fixture", webHome = true, profile = profile)
+        ActivityScenario.launch<AppScreenActivity>(AppScreenLaunch.documentIntent(context, request)).use { scenario ->
+            instrumentation.waitForIdleSync()
+            scenario.onActivity { activity ->
+                val controls = ArrayList<View>()
+                activity.window.decorView.findViewsWithText(controls, "メニュー",
+                    View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION)
+                val menu = controls.single()
+                val layout = menu.parent as View
+                val webView = requireNotNull(AppScreenRegistry.get(key)).webView
+                assertTrue("The WebView must be laid out", webView.height > 0)
+                assertEquals("Content must fill the area behind the menu", layout.height, webView.height)
+                assertEquals(layout.width, webView.width)
+                assertTrue("Only a compact control remains above the content", menu.top < menu.height)
+                assertTrue(menu.left >= layout.width / 2)
+                controls.clear()
+                activity.window.decorView.findViewsWithText(controls, "Takosumiホーム",
+                    View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION)
+                assertTrue("Home is inside the menu", controls.isEmpty())
+                val items = activity.screenMenu(menu).menu
+                val home = (0 until items.size()).map(items::getItem)
+                    .single { it.title?.toString() == "Takosumiホーム" }
+                assertTrue("The home action must remain available", home.isEnabled)
+            }
+        }
+    }
 
     /** Use a real navigation, with a fixture response and production callbacks. */
     private fun editorDocument(entry: AppScreenRegistry.Entry) {

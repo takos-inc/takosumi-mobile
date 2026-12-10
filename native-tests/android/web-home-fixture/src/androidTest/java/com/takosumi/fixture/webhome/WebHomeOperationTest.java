@@ -758,7 +758,7 @@ public final class WebHomeOperationTest {
         writeDraft("work-draft", "Work");
         click("Page two"); expect("Notes page two");
         systemBack(); expect("Notes editor"); draft("work-draft", "Work");
-        nativeButton("Takosumiホーム"); expect("Fixture home Work");
+        menu("Takosumiホーム"); expect("Fixture home Work");
         systemBack(); draft("work-draft", "Work");
         cases.put("connection-web-login-home-back").put("cross-origin-no-ipc");
         String warm = document(), warmPid = pid();
@@ -770,7 +770,7 @@ public final class WebHomeOperationTest {
         picker(); add("Personal"); click("Sign in Personal"); expect("Fixture home Personal");
         click("📝 Notes"); writeDraft("personal-draft", "Personal");
         picker(); reopen("Work"); draft("work-draft", "Work");
-        nativeButton("Takosumiホーム"); expect("Fixture home Work");
+        menu("Takosumiホーム"); expect("Fixture home Work");
         systemBack(); draft("work-draft", "Work");
         cases.put("profile-auth-and-draft-isolated");
         String before = document(), oldPid = pid();
@@ -784,9 +784,9 @@ public final class WebHomeOperationTest {
         String fresh = document(), freshPid = pid();
         assertFalse(freshPid.isEmpty()); assertNotEquals(oldPid, freshPid); assertNotEquals(before, fresh);
         result.put("oldPid", oldPid).put("newPid", freshPid).put("beforeColdDocument", before).put("afterColdDocument", fresh);
-        nativeButton("Takosumiホーム"); expect("Fixture home Work");
+        menu("Takosumiホーム"); expect("Fixture home Work");
         picker(); reopen("Personal"); draft("personal-draft", "Personal");
-        nativeButton("Takosumiホーム"); expect("Fixture home Personal");
+        menu("Takosumiホーム"); expect("Fixture home Personal");
         cases.put("cold-process-and-profiles-restored");
         closeAndOpenMain(); reopen("Work"); closeAndOpenMain();
         clearConnectionData("Work"); expect("Workの保存データを消去しますか？");
