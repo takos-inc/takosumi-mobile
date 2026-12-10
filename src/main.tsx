@@ -666,6 +666,14 @@ function TakosumiControlHome(props: {
                     </>
                   )}
                 </Show>
+                <Show when={handoff().sourcePath}>
+                  {(sourcePath) => (
+                    <>
+                      <dt>ソースパス</dt>
+                      <dd>{sourcePath()}</dd>
+                    </>
+                  )}
+                </Show>
                 <Show when={handoff().path}>
                   {(modulePath) => (
                     <>

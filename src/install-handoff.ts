@@ -50,10 +50,7 @@ export function isInstallHandoffDeepLinkCandidate(raw: string): boolean {
     return url.hostname === "install";
   }
   if (url.protocol === "https:" || url.protocol === "http:") {
-    return (
-      url.pathname === TAKOSUMI_APP_HANDOFF_PUBLIC_PATH ||
-      url.pathname === `${TAKOSUMI_APP_HANDOFF_PUBLIC_PATH}/`
-    );
+    return url.pathname.startsWith(TAKOSUMI_APP_HANDOFF_PUBLIC_PATH);
   }
   return false;
 }

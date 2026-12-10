@@ -143,6 +143,8 @@ test("malformed /install links fail closed and never leak to MobileClientShell",
 
   for (const invalid of [
     "http://app.takosumi.com/install?git=https://github.com/acme/app.git",
+    "https://app.takosumi.com/install/extra?git=https://github.com/acme/app.git",
+    "https://app.takosumi.com/install-foo?git=https://github.com/acme/app.git",
     "https://app.takosumi.com/install?git=https://github.com/acme/app.git&extra=1",
     "https://app.takosumi.com/install?git=https://github.com/acme/app.git&handoff_nonce=nonce_0123456789ABCDEF",
     "https://app.takosumi.com/install?git=https://github.com/acme/app.git&product=yurucommu&return_uri=javascript://x/%0Aalert(1)//",
@@ -153,8 +155,20 @@ test("malformed /install links fail closed and never leak to MobileClientShell",
   }
 
   expect(forwardedPayloads).toEqual([]);
-  expect(seen).toHaveLength(6);
+  expect(seen).toHaveLength(8);
   expect(seen.every((entry) => !entry.ok)).toBe(true);
+
+  const launchSeen: ParsedInstallHandoffDeepLink[] = [];
+  const invalidLaunch = withInstallHandoffDeepLinks(
+    fakeBridge({
+      launchPayload:
+        "https://app.takosumi.com/install/extra?git=https://github.com/acme/app.git",
+    }).bridge,
+    (result) => launchSeen.push(result),
+  );
+  expect(await invalidLaunch.getLaunchPayload()).toBeUndefined();
+  expect(launchSeen).toHaveLength(1);
+  expect(launchSeen[0]?.ok).toBe(false);
 });
 
 test("non-install deep links pass through untouched", async () => {
