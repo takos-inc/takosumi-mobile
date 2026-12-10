@@ -54,7 +54,14 @@ fn only_the_bundled_shell_capabilities_grant_app_screen_commands() {
             .filter(|identifier| identifier.starts_with("app-screen:"))
             .collect::<Vec<_>>();
         if name == "mobile.json" {
-            assert_eq!(grants, ["app-screen:default", "app-screen:allow-clear-profile"]);
+            assert_eq!(
+                grants,
+                [
+                    "app-screen:default",
+                    "app-screen:allow-clear-profile",
+                    "app-screen:allow-retire-app-home-profile"
+                ]
+            );
         } else if name == "default.json" {
             assert_eq!(
                 grants,

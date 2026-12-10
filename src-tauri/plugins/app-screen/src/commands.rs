@@ -3,7 +3,8 @@ use tauri::{command, AppHandle, Runtime};
 use crate::models::{
     BrowserViewRequest, BrowserViewResponse, CapabilitiesResponse, ClearProfileRequest,
     ClearProfileResponse, OpenClientRequest, OpenClientResponse, OpenRequest, OpenWebRequest,
-    PendingActionResponse, PinShortcutResponse,
+    PendingActionResponse, PinShortcutResponse, RetireAppHomeProfileRequest,
+    RetireAppHomeProfileResponse,
 };
 use crate::{AppScreenExt, Result};
 
@@ -19,6 +20,15 @@ pub(crate) async fn clear_profile<R: Runtime>(
 ) -> Result<ClearProfileResponse> {
     payload.validate()?;
     app.app_screen().clear_profile(payload)
+}
+
+#[command]
+pub(crate) async fn retire_app_home_profile<R: Runtime>(
+    app: AppHandle<R>,
+    payload: RetireAppHomeProfileRequest,
+) -> Result<RetireAppHomeProfileResponse> {
+    payload.validate()?;
+    app.app_screen().retire_app_home_profile(payload)
 }
 
 #[command]

@@ -35,7 +35,6 @@ function takosumiApi(session: MobileSession) {
 
 const WORKSPACE_PAGE_SIZE = 100;
 const APP_SCREEN_CONCURRENCY = 6;
-export const MAX_LAUNCHER_APPS = 100;
 const APP_PAGE_SIZE = 100;
 const CAPSULE_PAGE_SIZE = 100;
 const RUN_PAGE_SIZE = 50;
@@ -69,6 +68,11 @@ export interface TakosumiMobileHome {
   readonly workspace?: MobileWorkspace;
   readonly capsules: readonly MobileCapsule[];
   readonly runs: readonly MobileRun[];
+}
+
+/** The app Home needs the installed list before any Run or management reads. */
+export async function loadLauncherHome(session: MobileSession): Promise<TakosumiMobileHome> {
+  return { apps: await listApps(session), workspaces: [], capsules: [], runs: [] };
 }
 
 export interface LoadHomeOptions {
@@ -339,6 +343,17 @@ export interface AppScreensLoad {
   readonly screens: ReadonlyMap<string, CapsuleAppScreens>;
   /** Apps whose view failed for a reason other than absence or access. */
   readonly failedCapsuleIds: readonly string[];
+  /** At least one request found that this session is no longer authorized. */
+  readonly unauthorized: boolean;
+}
+
+export interface AppScreensLoadOptions {
+  /** Called as each app view arrives, without waiting for slower siblings. */
+  readonly onScreenLoaded?: (capsuleId: string, screens: CapsuleAppScreens) => void;
+  /** Abort all in-flight work when the session or installed list changes. */
+  readonly signal?: AbortSignal;
+  /** Called immediately when the first request rejects the session. */
+  readonly onUnauthorized?: () => void;
 }
 
 /**
@@ -350,32 +365,40 @@ export interface AppScreensLoad {
 export async function loadAppScreens(
   session: MobileSession,
   apps: readonly LauncherApp[],
+  options: AppScreensLoadOptions = {},
 ): Promise<AppScreensLoad> {
   const api = takosumiApi(session);
-  const candidates = apps
-    .filter((app) => appMayHaveScreens(app.state))
-    .slice(0, MAX_LAUNCHER_APPS);
+  const candidates = apps.filter((app) => appMayHaveScreens(app.state));
   const screens = new Map<string, CapsuleAppScreens>();
   const failedCapsuleIds: string[] = [];
+  let unauthorized = false;
   let next = 0;
   const worker = async () => {
     while (next < candidates.length) {
+      if (unauthorized || options.signal?.aborted) return;
       const app = candidates[next++]!;
       try {
         const view = await api.wire(
           `/capsules/${encodeURIComponent(app.capsuleId)}/app`,
           CAPSULE_APP_SCREENS_DECODER,
+          options.signal ? { signal: options.signal } : undefined,
         );
+        if (unauthorized || options.signal?.aborted) return;
         if (view.capsuleId !== app.capsuleId) {
           throw new Error("App view id does not match the listed app.");
         }
         screens.set(app.capsuleId, view);
+        options.onScreenLoaded?.(app.capsuleId, view);
       } catch (error) {
-        if (
-          error instanceof MobileApiError &&
-          (error.status === 404 || error.status === 403)
-        ) {
-          continue;
+        if (unauthorized || options.signal?.aborted) return;
+        if (error instanceof MobileApiError) {
+          if (error.status === 401) {
+            unauthorized = true;
+            screens.clear();
+            options.onUnauthorized?.();
+            return;
+          }
+          if (error.status === 404 || error.status === 403) continue;
         }
         failedCapsuleIds.push(app.capsuleId);
       }
@@ -387,7 +410,7 @@ export async function loadAppScreens(
       worker,
     ),
   );
-  return { screens, failedCapsuleIds };
+  return { screens, failedCapsuleIds, unauthorized };
 }
 
 /** One Run (`GET /api/v1/runs/{runId}`), for the Run screen a notification opens. */
