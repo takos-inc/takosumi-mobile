@@ -67,8 +67,8 @@ final class WebHomeUITests: XCTestCase {
 
     /// WebKit can expose HTML <summary> as nested buttons or as a disclosure
     /// triangle. Tap the unique outer control with the exact accessible label.
-    private func disclosure(_ label: String, timeout: TimeInterval = 10) -> XCUIElement {
-        let exact = NSPredicate(format: "label == %@", label)
+    private func disclosure(_ label: String, alternateLabel: String? = nil, timeout: TimeInterval = 10) -> XCUIElement {
+        let exact = NSPredicate(format: "label == %@ OR label == %@", label, alternateLabel ?? label)
         let buttons = app.webViews.buttons.matching(exact)
         let triangles = app.webViews.disclosureTriangles.matching(exact)
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
@@ -250,7 +250,7 @@ final class WebHomeUITests: XCTestCase {
 
         // Both native screens are closed. The actual shared confirmation must
         // name Work before any deletion is authorized, preserving Personal.
-        openConnectionManagement(); let settings = disclosure("Workの設定")
+        openConnectionManagement(); let settings = disclosure("Workの設定", alternateLabel: "Workの設定, 設定")
         settings.tap()
         let clear = app.buttons["保存データを消去…"].firstMatch
         XCTAssertTrue(clear.waitForExistence(timeout: 15))
