@@ -1,0 +1,131 @@
+{
+  "schema": "takos.mobile-release-evidence.v1",
+  "product": "takosumi",
+  "productName": "Takosumi",
+  "bundleId": "com.takosumi",
+  "releaseVersion": "0.1.0",
+  "generatedAt": "2026-01-01T00:00:00.000Z",
+  "artifacts": {
+    "iosArchive": {
+      "status": "not-run",
+      "evidenceRef": "private:replace-with-ios-xcarchive-ref",
+      "sha256": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "androidAab": {
+      "status": "not-run",
+      "evidenceRef": "private:replace-with-android-aab-ref",
+      "sha256": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+    }
+  },
+  "signing": {
+    "ios": {
+      "status": "not-run",
+      "teamRef": "private:replace-with-apple-team-ref",
+      "provisioningProfileRef": "private:replace-with-ios-provisioning-profile-ref"
+    },
+    "android": {
+      "status": "not-run",
+      "keystoreRef": "private:replace-with-android-upload-keystore-ref",
+      "playAppSigning": false
+    }
+  },
+  "nativeSecurity": {
+    "ios": {
+      "status": "not-run",
+      "result": "not-run",
+      "capturedAt": "2026-01-01T00:00:00.000Z",
+      "evidenceRef": "private:replace-with-ios-native-security-evidence-ref",
+      "cases": []
+    },
+    "android": {
+      "status": "not-run",
+      "result": "not-run",
+      "capturedAt": "2026-01-01T00:00:00.000Z",
+      "evidenceRef": "private:replace-with-android-native-security-evidence-ref",
+      "cases": []
+    }
+  },
+  "mobileOidc": {
+    "codeExchange": {
+      "status": "not-run",
+      "result": "not-run",
+      "capturedAt": "2026-01-01T00:00:00.000Z",
+      "evidenceRef": "private:replace-with-oidc-code-exchange-evidence-ref",
+      "cases": []
+    },
+    "firstUserProvision": {
+      "status": "not-run",
+      "result": "not-run",
+      "capturedAt": "2026-01-01T00:00:00.000Z",
+      "evidenceRef": "private:replace-with-oidc-first-user-evidence-ref",
+      "cases": []
+    },
+    "scopedApi": {
+      "status": "not-run",
+      "result": "not-run",
+      "capturedAt": "2026-01-01T00:00:00.000Z",
+      "evidenceRef": "private:replace-with-oidc-scoped-api-evidence-ref",
+      "cases": []
+    }
+  },
+  "remotePush": {
+    "deliveryBackend": {
+      "status": "not-run",
+      "result": "not-run",
+      "capturedAt": "2026-01-01T00:00:00.000Z",
+      "evidenceRef": "private:replace-with-push-relay-evidence-ref"
+    },
+    "ios": {
+      "status": "not-run",
+      "result": "not-run",
+      "capturedAt": "2026-01-01T00:00:00.000Z",
+      "evidenceRef": "private:replace-with-ios-remote-push-evidence-ref",
+      "cases": []
+    },
+    "android": {
+      "status": "not-run",
+      "result": "not-run",
+      "capturedAt": "2026-01-01T00:00:00.000Z",
+      "evidenceRef": "private:replace-with-android-remote-push-evidence-ref",
+      "cases": []
+    }
+  },
+  "store": {
+    "appStore": {
+      "status": "not-run",
+      "appRef": "private:replace-with-app-store-app-ref",
+      "uploadedBuildRef": "private:replace-with-app-store-build-ref",
+      "listingReviewed": false,
+      "privacyNutritionReviewed": false,
+      "screenshots": []
+    },
+    "googlePlay": {
+      "status": "not-run",
+      "packageName": "com.takosumi",
+      "uploadedArtifactRef": "private:replace-with-google-play-artifact-ref",
+      "listingReviewed": false,
+      "dataSafetyReviewed": false,
+      "screenshots": []
+    }
+  },
+  "deviceSmoke": [
+    {
+      "platform": "ios",
+      "status": "not-run",
+      "result": "not-run",
+      "device": "replace-with-physical-iphone-model",
+      "osVersion": "replace-with-ios-version",
+      "capturedAt": "2026-01-01T00:00:00.000Z",
+      "evidenceRef": "private:replace-with-ios-device-smoke-ref"
+    },
+    {
+      "platform": "android",
+      "status": "not-run",
+      "result": "not-run",
+      "device": "replace-with-physical-android-model",
+      "osVersion": "replace-with-android-version",
+      "capturedAt": "2026-01-01T00:00:00.000Z",
+      "evidenceRef": "private:replace-with-android-device-smoke-ref"
+    }
+  ]
+}
