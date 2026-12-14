@@ -1142,6 +1142,15 @@ class HarnessTests(unittest.TestCase):
                 with self.assertRaises(subprocess.TimeoutExpired):
                     fixture_runner.list_runtimes_with_one_timeout_retry(out2)
 
+    def test_bounded_test_timeout_reserves_cleanup_budget(self):
+        with patch.object(fixture_runner.time, "monotonic", return_value=100.0):
+            self.assertEqual(fixture_runner.bounded_test_timeout(1200, 1920.0), 1200)
+        with patch.object(fixture_runner.time, "monotonic", return_value=1500.0):
+            self.assertEqual(fixture_runner.bounded_test_timeout(1200, 1920.0), 420.0)
+        with patch.object(fixture_runner.time, "monotonic", return_value=1870.0):
+            with self.assertRaises(RuntimeError):
+                fixture_runner.bounded_test_timeout(1200, 1920.0)
+
 
 if __name__ == "__main__":
     unittest.main()

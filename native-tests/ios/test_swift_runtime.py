@@ -84,6 +84,33 @@ class Controls(unittest.TestCase):
                 return self.command(argv) if "-l" in argv else value
             with self.subTest(value=value), self.assertRaises(RuntimeError): inspect(app, app.parent, command)
 
+    def test_ios_15_plus_uses_os_swift_concurrency_without_back_deployment_dylib(self):
+        app = self.root / "build/Takosumi15.app"
+        app.mkdir(parents=True)
+        with (app / "Info.plist").open("wb") as out:
+            plistlib.dump({
+                "CFBundleIdentifier": "com.takosumi.fixture.simulator",
+                "CFBundleSupportedPlatforms": ["iPhoneSimulator"],
+                "CFBundleExecutable": "Takosumi",
+                "MinimumOSVersion": "15.4",
+            }, out)
+        (app / "Takosumi").write_bytes(b"synthetic SDK-free iOS 15.4 executable")
+        proof = inspect(app, app.parent, self.command)
+        self.assertEqual([n["path"] for n in proof["images"]], ["Takosumi"])
+        # Stray back-deployed libswift_Concurrency.dylib on iOS 15+ is rejected.
+        (app / "Frameworks").mkdir()
+        (app / "Frameworks/libswift_Concurrency.dylib").write_bytes(b"unexpected back-deploy")
+        with self.assertRaises(RuntimeError):
+            inspect(app, app.parent, self.command)
+        # Symlinked Frameworks directory is also rejected.
+        (app / "Frameworks/libswift_Concurrency.dylib").unlink()
+        (app / "Frameworks").rmdir()
+        other = self.root / "outside"
+        other.mkdir()
+        (app / "Frameworks").symlink_to(other)
+        with self.assertRaises(RuntimeError):
+            inspect(app, app.parent, self.command)
+
     def test_image_replacement_during_native_inspection_is_rejected(self):
         app = self.app()
         def command(argv):

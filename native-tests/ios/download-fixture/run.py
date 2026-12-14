@@ -736,6 +736,23 @@ def retry_boot_after_stall(out, stalled, udid, name, device_type, runtime, resul
     return udid, name, created_device
 
 
+STEP_BUDGET_SECONDS = 40 * 60
+RESERVED_POST_TEST_SECONDS = 540
+
+
+def require_step_budget(stage, deadline, minimum=60):
+    remaining = deadline - time.monotonic()
+    if remaining < minimum:
+        raise RuntimeError(
+            f"Insufficient step budget remaining before {stage} ({int(max(0, remaining))}s)"
+        )
+    return remaining
+
+
+def bounded_test_timeout(requested, test_deadline):
+    return min(requested, require_step_budget("xcodebuild", test_deadline))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", required=True, type=Path)
@@ -752,6 +769,8 @@ def main():
         raise RuntimeError("Need 8 GiB free for one Simulator/build; no broad cleanup")
     result = {"passed": False, "simulator": None, "cleanup": False,
               "source": {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest() for p in FROZEN_SOURCES}}
+    step_deadline = time.monotonic() + STEP_BUDGET_SECONDS
+    test_deadline = step_deadline - RESERVED_POST_TEST_SECONDS
     udid = None
     created_device = None
     server = None
@@ -783,10 +802,12 @@ def main():
                 # progressing boot its total 300-second budget. Retire the
                 # stalled owned device once and retry the same fresh boot; the
                 # readiness ceiling per attempt is unchanged, no third try.
+                require_step_budget("boot retry", test_deadline, minimum=720)
                 udid, name, created_device = retry_boot_after_stall(
                     out, stalled, udid, name, device_type, runtime, result, created_device)
                 preserve_stage_checkpoint(out, result, "boot-retry-returned", udid, name, created_device)  # stage-checkpoint:retry
             # Trust only on this exact disposable Simulator, never host trust.
+            require_step_budget("simulator CA import", test_deadline, minimum=180)
             import_simulator_ca_with_one_timeout_retry(out, udid, ca, result)
             preserve_stage_checkpoint(out, result, "trust-returned", udid, name, created_device)  # stage-checkpoint:trust
             server = FixtureServer(cert, key)
@@ -796,6 +817,7 @@ def main():
             # Keep the project base and output together. Otherwise XcodeGen puts
             # files beside the spec (App.swift) at the relocated project's root.
             # Absolute source references still read the frozen originals.
+            require_step_budget("xcodegen", test_deadline, minimum=120)
             command(["xcodegen", "generate", "--spec", str(HERE / "project.yml"),
                      "--project-root", str(scratch), "--project", str(scratch)],
                     out / "project.log", env=env)
@@ -803,11 +825,12 @@ def main():
             # Record the exact destination from the owned creation readback.
             # xcodebuild resolves it and cleanup checks the current inventory.
             preserve_stage_checkpoint(out, result, "before-test", udid, name, created_device)  # stage-checkpoint:before-test
+            test_timeout = bounded_test_timeout(1200, test_deadline)
             log = command(["xcodebuild", "test", "-project", str(scratch / "DownloadFixture.xcodeproj"),
                            "-scheme", "DownloadFixture", "-destination", f"id={udid}",
                            "-derivedDataPath", str(scratch / "derived"), "-resultBundlePath", str(out / "Tests.xcresult"),
                            "-parallel-testing-enabled", "NO", "-maximum-concurrent-test-simulator-destinations", "1",
-                           "CODE_SIGNING_ALLOWED=NO"], out / "xcodebuild.log", timeout=1200, env=env)
+                           "CODE_SIGNING_ALLOWED=NO"], out / "xcodebuild.log", timeout=test_timeout, env=env)
             require_test_pass(log)
             container = Path(command(["xcrun", "simctl", "get_app_container", udid, BUNDLE, "data"],
                                      out / "container.log").strip())
