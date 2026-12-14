@@ -69,6 +69,21 @@ Privacy descriptions cover video/audio calls and the existing
 QR scan. Policy tests and SDK builds do not prove the native prompt, OS
 consent or capture on a device.
 
+### Android app shortcuts
+
+On an Android launcher that supports pinned shortcuts, an installed app's
+Takosumi page can offer “Add to Home screen”. Android asks the user to confirm
+each addition. The shortcut belongs to the original Web-home connection and
+opens the named screen in its WebView profile. Each launch asks Takosumi for the
+current screen with that profile's session. A missing app, missing screen or
+lost access leaves the user at the Takosumi launch page.
+
+The launcher uses the icon when the app page can provide a small PNG. Otherwise
+it uses a monogram. The shortcut contains the connection and app/screen
+identifiers. It does not store the deployed URL or a session credential.
+
+### Android site access
+
 On Android, an attached, resumed Web-home screen asks for explicit site consent
 for each camera/microphone request, then requests any missing Android runtime
 permissions. The prompt names the requesting origin and, for an iframe, the
@@ -92,6 +107,16 @@ pending-result barrier, not the old callback or selected files. Ordinary
 picker pause/stop does not cancel selection. The existing content-provider URI
 filter remains in force. Controller tests cover this result binding; native
 picker UI, upload completion and device recreation need separate runtime proof.
+
+### iOS shortcut qualification
+
+On an iOS 17+ Debug build, save an installed app from its Takosumi page,
+then choose it in the Shortcuts action “Open Takosumi App”. Shortcuts offers
+“Add to Home Screen”, including a choice of icon. Use the resulting item to
+check both a cold start and an already-open Takosumi session. The action
+passes an opaque saved identifier. The WebView opens the current app screen
+using the saved connection's profile. This flow needs device verification
+before it is enabled in Release builds.
 
 ### iOS Web-home downloads
 

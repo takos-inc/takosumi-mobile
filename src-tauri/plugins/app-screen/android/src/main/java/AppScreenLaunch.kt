@@ -189,6 +189,8 @@ internal object AppScreenLaunch {
     const val EXTRA_SCOPE = "com.takosumi.appscreen.SCOPE"
     const val EXTRA_RESUME = "com.takosumi.appscreen.RESUME"
     const val EXTRA_CLIENT = "com.takosumi.appscreen.CLIENT"
+    const val EXTRA_HOME_CAPSULE = "com.takosumi.appscreen.HOME_CAPSULE"
+    const val EXTRA_HOME_SCREEN = "com.takosumi.appscreen.HOME_SCREEN"
     private const val SCHEME = "takosumi"
     private const val HOST = "app"
     private const val KEY_MAX_LENGTH = 512
@@ -217,6 +219,22 @@ internal object AppScreenLaunch {
             request.client?.let { putExtra(EXTRA_CLIENT, it.toJson().toString()) }
             addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT)
         }
+
+    /** The root connection remains the document/profile identity on every tap. */
+    fun homeShortcutIntent(context: Context, request: ScreenRequest, target: AppScreenHomeTarget): Intent =
+        documentIntent(context, request.persisted()).apply {
+            putExtra(EXTRA_HOME_CAPSULE, target.capsule)
+            putExtra(EXTRA_HOME_SCREEN, target.screen)
+        }
+
+    fun homeShortcutTarget(intent: Intent?): AppScreenHomeTarget? =
+        AppScreenHomeTarget.fromParts(
+            intent?.getStringExtra(EXTRA_HOME_CAPSULE),
+            intent?.getStringExtra(EXTRA_HOME_SCREEN),
+        )
+
+    fun hasHomeShortcutExtras(intent: Intent?): Boolean =
+        intent?.hasExtra(EXTRA_HOME_CAPSULE) == true || intent?.hasExtra(EXTRA_HOME_SCREEN) == true
 
     /** A `window.open` / `target=_blank` screen, stacked on its opener. */
     fun popupIntent(context: Context, key: String, title: String): Intent =
@@ -415,6 +433,24 @@ internal object AppScreenShortcuts {
         if (!isPinSupported(context)) return false
         return ShortcutManagerCompat.requestPinShortcut(context, info(context, request), null)
     }
+
+    fun requestPinHomeApp(
+        context: Context, root: ScreenRequest, offer: AppScreenHomeOffer,
+    ): Boolean {
+        if (!root.webHome || !root.hasConsistentProfile() || !isPinSupported(context)) return false
+        val shortcut = ShortcutInfoCompat.Builder(context, homeAppShortcutId(root, offer.target))
+            .setShortLabel(offer.label(25))
+            .setLongLabel(offer.label(64))
+            .setIcon(AppScreenHomeIcon.icon(offer))
+            .setIntent(AppScreenLaunch.homeShortcutIntent(context, root, offer.target))
+            .build()
+        return ShortcutManagerCompat.requestPinShortcut(context, shortcut, null)
+    }
+
+    fun homeAppShortcutId(root: ScreenRequest, target: AppScreenHomeTarget): String =
+        "app-" + AppScreenLaunch.digest(
+            "${root.key.length}:${root.key}:${target.capsule.length}:${target.capsule}:${target.screen}",
+        ).take(40)
 
     /** Count an open and keep the most used apps as dynamic shortcuts. */
     fun reportOpened(context: Context, request: ScreenRequest) {

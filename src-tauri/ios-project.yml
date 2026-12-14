@@ -62,6 +62,9 @@ targets:
       - path: Assets.xcassets
       - path: Externals
       - path: {{app.name}}_iOS
+      # App Intents must be compiled into the owning app target. This tracked
+      # source survives a fresh `tauri ios init`; no SwiftPM plugin metadata.
+      - path: ../../ios-app
       - path: {{app.asset-dir}}
         buildPhase: resources
         type: folder

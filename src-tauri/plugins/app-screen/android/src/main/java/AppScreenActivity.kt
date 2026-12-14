@@ -61,6 +61,7 @@ import java.util.UUID
  */
 class AppScreenActivity : AppCompatActivity() {
     private lateinit var request: ScreenRequest
+    private var homeShortcutTarget: AppScreenHomeTarget? = null
     private var entry: AppScreenRegistry.Entry? = null
     private var lastKnownUrl: String = ""
     private var visible = false
@@ -190,6 +191,13 @@ class AppScreenActivity : AppCompatActivity() {
             return
         }
         request = parsed
+        if (AppScreenLaunch.hasHomeShortcutExtras(intent)) {
+            homeShortcutTarget = AppScreenLaunch.homeShortcutTarget(intent)
+            if (!parsed.webHome || homeShortcutTarget == null) {
+                finishAndRemoveTask()
+                return
+            }
+        }
         fileSelection.restoreAwaitingResult(savedInstanceState?.getBoolean(STATE_FILE_PICKER) == true)
         if (refuseWhileClearing()) return
         profileGeneration = AppScreenProfileData.generation(this, parsed.profile)
@@ -222,9 +230,10 @@ class AppScreenActivity : AppCompatActivity() {
             },
         )
         val restored = savedInstanceState?.takeIf {
-            !request.webHome || (profileGeneration >= 0L && it.getLong(STATE_GENERATION, 0L) == profileGeneration)
+            homeShortcutTarget == null && (!request.webHome ||
+                (profileGeneration >= 0L && it.getLong(STATE_GENERATION, 0L) == profileGeneration))
         }?.getString(STATE_URL)?.let { restorable(it) }
-        show(target = restored ?: startUrl(), keepLivePage = keepsLivePage(request))
+        show(target = restored ?: startUrl(), keepLivePage = homeShortcutTarget == null && keepsLivePage(request))
         applyTaskDescription()
         container.post { reportOpened() }
     }
@@ -233,11 +242,14 @@ class AppScreenActivity : AppCompatActivity() {
         super.onNewIntent(intent)
         val parsed = AppScreenLaunch.parse(this, intent) ?: return
         if (parsed.key != request.key || parsed.popup || parsed.profile != request.profile) return
+        val nextTarget = AppScreenLaunch.homeShortcutTarget(intent)
+        if (AppScreenLaunch.hasHomeShortcutExtras(intent) && (!parsed.webHome || nextTarget == null)) return
         mediaConsent.cancel()
         setIntent(intent)
-        val keep = keepsLivePage(parsed)
+        val keep = nextTarget == null && keepsLivePage(parsed)
         if (!keep) fileSelection.cancel()
         request = parsed
+        homeShortcutTarget = nextTarget
         show(target = startUrl(), keepLivePage = keep)
         applyTaskDescription()
         reportOpened()
@@ -248,7 +260,7 @@ class AppScreenActivity : AppCompatActivity() {
         if (!::request.isInitialized || refuseWhileClearing()) return
         visible = true
         if (evicted || (request.webHome && AppScreenProfileData.generation(this, request.profile) != profileGeneration)) {
-            show(target = restorable(lastKnownUrl) ?: startUrl(), keepLivePage = false)
+            show(target = recoveryUrl(), keepLivePage = false)
         }
     }
 
@@ -337,7 +349,12 @@ class AppScreenActivity : AppCompatActivity() {
 
     /** The page to open at: the app's last page when resuming, else its URL. */
     private fun startUrl(): String =
-        (if (request.resume) AppScreenResume.recall(this, request) else null) ?: request.url
+        homeShortcutTarget?.resolverUrl(request.url)
+            ?: (if (request.resume) AppScreenResume.recall(this, request) else null)
+            ?: request.url
+
+    private fun recoveryUrl(): String =
+        if (homeShortcutTarget != null) startUrl() else restorable(lastKnownUrl) ?: startUrl()
 
     /**
      * A live page is kept when the app is reopened (resume) or opened again
@@ -378,6 +395,12 @@ class AppScreenActivity : AppCompatActivity() {
             current.origins = request.origins
             current.scope = request.scope
             if (!keepLivePage) current.launchUrl = request.url
+        }
+        if (request.webHome && !request.popup) {
+            val suffix = " TakosumiHomeShortcut/1"
+            val base = current.webView.settings.userAgentString.removeSuffix(suffix)
+            val agent = base + (if (AppScreenShortcuts.isPinSupported(this)) suffix else "")
+            if (current.webView.settings.userAgentString != agent) current.webView.settings.userAgentString = agent
         }
         bind(current)
         current.title = request.title
@@ -550,7 +573,10 @@ class AppScreenActivity : AppCompatActivity() {
         menu.menu.add(0, MENU_CLOSE, 7, "閉じる")
         menu.setOnMenuItemClickListener { item ->
             when (item.itemId) {
-                MENU_HOME -> entry?.webView?.loadUrl(request.url)
+                MENU_HOME -> {
+                    homeShortcutTarget = null
+                    entry?.webView?.loadUrl(request.url)
+                }
                 MENU_SHARE -> share()
                 MENU_BROWSER_VIEW -> openBrowserView(AppScreenRules.shareable(currentUrl() ?: appRequest().url))
                 MENU_BROWSER -> currentUrl()?.let { openInBrowser(AppScreenRules.shareable(it)) }
@@ -796,6 +822,30 @@ class AppScreenActivity : AppCompatActivity() {
     private inner class ScreenClient(private val bound: AppScreenRegistry.Entry) : WebViewClient() {
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             val url = request.url.toString()
+            if (request.url.scheme == "takosumi" && request.url.authority == "pin-app") {
+                if (request.isForMainFrame && request.hasGesture() && view === entry?.webView &&
+                    bound === entry && bound.host === this@AppScreenActivity &&
+                    this@AppScreenActivity.request.webHome && !this@AppScreenActivity.request.popup &&
+                    visible && resumed && !evicted &&
+                    bound.profile == this@AppScreenActivity.request.profile &&
+                    bound.key == this@AppScreenActivity.request.key &&
+                    bound.resumeState.canRequestMedia(view.url ?: "") &&
+                    AppScreenProfileData.generation(this@AppScreenActivity, bound.profile) == profileGeneration
+                ) {
+                    val offered = AppScreenHomeTarget.fromLink(
+                        url, view.url ?: "", this@AppScreenActivity.request.url,
+                    )
+                    if (offered != null) {
+                        val accepted = AppScreenShortcuts.requestPinHomeApp(
+                            this@AppScreenActivity, this@AppScreenActivity.request, offered,
+                        )
+                        Toast.makeText(this@AppScreenActivity,
+                            if (accepted) "ホーム画面への追加を確認してください" else "このホームアプリは追加に対応していません",
+                            Toast.LENGTH_SHORT).show()
+                    }
+                }
+                return true
+            }
             val decision = AppScreenPolicy.decide(url, request.isForMainFrame, bound.origins)
             val popupTarget = request.isForMainFrame && view === entry?.webView && isPopupTarget()
             if (decision.kind == NavigationKind.IN_APP) return false
@@ -978,7 +1028,7 @@ class AppScreenActivity : AppCompatActivity() {
             if (current.key == this@AppScreenActivity.request.key) {
                 when {
                     this@AppScreenActivity.request.popup -> finish()
-                    visible -> show(target = restorable(lastKnownUrl) ?: startUrl(), keepLivePage = false)
+                    visible -> show(target = recoveryUrl(), keepLivePage = false)
                     else -> evicted = true
                 }
             }

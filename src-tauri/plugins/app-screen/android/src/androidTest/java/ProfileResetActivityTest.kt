@@ -16,6 +16,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.webkit.WebViewCompat
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -160,6 +161,55 @@ class ProfileResetActivityTest {
         fun awaitUrl(): String? {
             assertTrue("Restored WebView did not start a page", started.await(20, TimeUnit.SECONDS))
             return requested
+        }
+    }
+
+    @Test
+    fun shortcutsOpenTheExactResolverInTheOriginalProfileOnColdAndWarmLaunch() {
+        val profile = UUID.randomUUID().toString()
+        val key = ScreenRequest.webHomeKey(root, profile)
+        val connection = ScreenRequest(key, root, "Work", webHome = true, profile = profile, scope = key, resume = true)
+        val first = AppScreenHomeTarget("cap_office", "web")
+        val second = AppScreenHomeTarget("cap_yurucommu", "ui:main")
+        val cold = StartProbe()
+        val application = context.applicationContext as Application
+        val callbacks = object : Application.ActivityLifecycleCallbacks {
+            override fun onActivityPostCreated(activity: Activity, state: Bundle?) {
+                if (activity is AppScreenActivity && activity.intent.getStringExtra(AppScreenLaunch.EXTRA_KEY) == key) {
+                    cold.attach(requireNotNull(AppScreenRegistry.get(key)))
+                }
+            }
+            override fun onActivityCreated(activity: Activity, state: Bundle?) {}
+            override fun onActivityStarted(activity: Activity) {}
+            override fun onActivityResumed(activity: Activity) {}
+            override fun onActivityPaused(activity: Activity) {}
+            override fun onActivityStopped(activity: Activity) {}
+            override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) {}
+            override fun onActivityDestroyed(activity: Activity) {}
+        }
+        main { application.registerActivityLifecycleCallbacks(callbacks) }
+        try {
+            val firstIntent = AppScreenLaunch.homeShortcutIntent(context, connection, first)
+            ActivityScenario.launch<AppScreenActivity>(firstIntent).use { scenario ->
+                assertEquals("https://sumi.example/apps/cap_office?launch=web", cold.awaitUrl())
+                val warm = StartProbe()
+                scenario.onActivity { activity ->
+                    val existing = requireNotNull(AppScreenRegistry.get(key))
+                    assertEquals("takosumi-web-$profile", WebViewCompat.getProfile(existing.webView).name)
+                    warm.attach(existing)
+                    instrumentation.callActivityOnNewIntent(
+                        activity, AppScreenLaunch.homeShortcutIntent(context, connection, second),
+                    )
+                    assertSame(existing, AppScreenRegistry.get(key))
+                    assertEquals(profile, existing.profile)
+                }
+                assertEquals("https://sumi.example/apps/cap_yurucommu?launch=ui%3Amain", warm.awaitUrl())
+            }
+        } finally {
+            main {
+                application.unregisterActivityLifecycleCallbacks(callbacks)
+                AppScreenRegistry.remove(key)
+            }
         }
     }
 
