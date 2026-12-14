@@ -6,8 +6,12 @@ import android.content.ActivityNotFoundException
 import android.content.ContentResolver
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.net.Uri
 import android.net.http.SslError
 import android.os.Bundle
@@ -45,6 +49,7 @@ import androidx.core.view.WindowInsetsCompat
 import java.io.ByteArrayInputStream
 import java.lang.ref.WeakReference
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * One installed app, shown in a native WebView under a thin bar: the current
@@ -71,6 +76,24 @@ class AppScreenActivity : AppCompatActivity() {
     private var lastExternalDeclinedAt = 0L
     private var lastBrowserViewAt = 0L
     private var lastDownloadPromptAt = 0L
+    private data class BlobExport(
+        val owner: AppScreenRegistry.Entry,
+        val generation: Long,
+        val document: Long,
+        val page: String,
+        val url: String,
+        val name: String,
+        val mime: String,
+        val token: String = "takosumiExport${UUID.randomUUID().toString().replace("-", "")}",
+        var reader: AppScreenBlobReader? = null,
+        val canceled: AtomicBoolean = AtomicBoolean(false),
+        var documentUri: Uri? = null,
+        var awaitingPicker: Boolean = false,
+        var writing: Boolean = false,
+        var startedAt: Long = 0L,
+    )
+    private var blobExport: BlobExport? = null
+    private var downloadDialog: AlertDialog? = null
     // native-observation-begin:fields
     private var nativeObservation: AppScreenObservation? = null
     private var nativeBoundViewIdentity = 0
@@ -80,6 +103,8 @@ class AppScreenActivity : AppCompatActivity() {
     private lateinit var hostView: TextView
     private lateinit var backButton: TextView
     private lateinit var progress: ProgressBar
+    private var webHomeRoot: LinearLayout? = null
+    private var webHomeMenu: TextView? = null
 
     private val mediaConsent: AppScreenMediaConsent by lazy {
         AppScreenMediaConsent(
@@ -134,6 +159,26 @@ class AppScreenActivity : AppCompatActivity() {
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             fileSelection.result(pickedFiles(result.resultCode, result.data))
         }
+    private val createExportDocument =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            val uri = result.data?.data
+            val transfer = blobExport
+            if (transfer == null) {
+                if (result.resultCode == Activity.RESULT_OK && AppScreenDownloadRules.selectedDocument(uri)) {
+                    deleteExportDocument(uri!!)
+                }
+                return@registerForActivityResult
+            }
+            transfer.awaitingPicker = false
+            if (result.resultCode != Activity.RESULT_OK || !AppScreenDownloadRules.selectedDocument(uri)) {
+                cancelBlobExport()
+                return@registerForActivityResult
+            }
+            transfer.documentUri = uri
+            // The picker may deliver its result before onResume. No page
+            // script or provider write begins until this Activity is active.
+            if (resumed) beginBlobTransfer(transfer)
+        }
 
     private fun fileSelectionContext(): AppScreenFileSelection.Context? {
         val current = entry ?: return null
@@ -186,6 +231,9 @@ class AppScreenActivity : AppCompatActivity() {
         // native-observation-end:init
         val parsed = AppScreenLaunch.parse(this, intent)
         if (parsed == null) {
+            if (AppScreenLaunch.isIsolatedAppHomeDocument(intent)) {
+                Toast.makeText(this, "この画面を開くには、Takosumiのホームから開き直してください。", Toast.LENGTH_LONG).show()
+            }
             finishAndRemoveTask()
             return
         }
@@ -214,7 +262,11 @@ class AppScreenActivity : AppCompatActivity() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
         val root = buildLayout()
         setContentView(root)
-        WindowCompat.getInsetsController(window, root).isAppearanceLightStatusBars = false
+        if (usesCompactControls()) {
+            updateWebHomePalette(resources.configuration)
+        } else {
+            WindowCompat.getInsetsController(window, root).isAppearanceLightStatusBars = false
+        }
         onBackPressedDispatcher.addCallback(
             this,
             object : OnBackPressedCallback(true) {
@@ -231,6 +283,7 @@ class AppScreenActivity : AppCompatActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        cancelBlobExport()
         val parsed = AppScreenLaunch.parse(this, intent) ?: return
         if (parsed.key != request.key || parsed.popup || parsed.profile != request.profile) return
         mediaConsent.cancel()
@@ -246,15 +299,28 @@ class AppScreenActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         if (!::request.isInitialized || refuseWhileClearing()) return
+        if (!request.webHome && request.profile != AppScreenProfiles.SHARED &&
+            AppScreenLaunch.isRetiredIsolatedAppProfile(request.profile)
+        ) {
+            closeScreen()
+            return
+        }
         visible = true
         if (evicted || (request.webHome && AppScreenProfileData.generation(this, request.profile) != profileGeneration)) {
             show(target = restorable(lastKnownUrl) ?: startUrl(), keepLivePage = false)
         }
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (::request.isInitialized && usesCompactControls()) updateWebHomePalette(newConfig)
+    }
+
     override fun onResume() {
         super.onResume()
         resumed = true
+        blobExport?.takeIf { !it.awaitingPicker && it.documentUri != null && it.startedAt == 0L }
+            ?.let { beginBlobTransfer(it) }
         mediaConsent.resumed()
         // native-observation-begin:resume
         nativeRecord(AppScreenObservation.Stage.RESUME)
@@ -263,6 +329,7 @@ class AppScreenActivity : AppCompatActivity() {
 
     override fun onPause() {
         resumed = false
+        if (blobExport?.awaitingPicker != true) cancelBlobExport()
         mediaConsent.paused()
         super.onPause()
         // native-observation-begin:pause
@@ -290,6 +357,8 @@ class AppScreenActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        cancelBlobExport()
+        downloadDialog?.dismiss()
         mediaConsent.cancel()
         externalDialog?.dismiss()
         fileSelection.cancel()
@@ -307,6 +376,7 @@ class AppScreenActivity : AppCompatActivity() {
     /** The registry closed this screen's webview (memory, or a renderer crash). */
     internal fun releaseEvictedWebView(evictedEntry: AppScreenRegistry.Entry) {
         if (entry !== evictedEntry) return
+        cancelBlobExport()
         unbind(evictedEntry)
         entry = null
         evicted = true
@@ -316,6 +386,7 @@ class AppScreenActivity : AppCompatActivity() {
     /** Another activity took over this webview (same app relaunched). */
     internal fun forgetEntry(moved: AppScreenRegistry.Entry) {
         if (entry === moved) {
+            cancelBlobExport()
             mediaConsent.cancel()
             fileSelection.cancel()
             entry = null
@@ -337,7 +408,8 @@ class AppScreenActivity : AppCompatActivity() {
 
     /** The page to open at: the app's last page when resuming, else its URL. */
     private fun startUrl(): String =
-        (if (request.resume) AppScreenResume.recall(this, request) else null) ?: request.url
+        (if (request.resume && (request.webHome || request.profile == AppScreenProfiles.SHARED))
+            AppScreenResume.recall(this, request) else null) ?: request.url
 
     /**
      * A live page is kept when the app is reopened (resume) or opened again
@@ -410,12 +482,12 @@ class AppScreenActivity : AppCompatActivity() {
         current.host = this
         webView.webViewClient = ScreenClient(current)
         webView.webChromeClient = ScreenChromeClient(current)
-        webView.setDownloadListener { url, _, _, _, _ ->
+        webView.setDownloadListener { url, _, disposition, mime, length ->
             // A page cannot keep raising download prompts.
             val now = SystemClock.elapsedRealtime()
             if (now - lastDownloadPromptAt >= DOWNLOAD_PROMPT_COOLDOWN_MS) {
                 lastDownloadPromptAt = now
-                confirmExternal(url, download = true, userGesture = true)
+                offerDownload(current, url, disposition, mime, length)
             }
         }
         container.addView(
@@ -436,6 +508,7 @@ class AppScreenActivity : AppCompatActivity() {
     }
 
     private fun unbind(current: AppScreenRegistry.Entry) {
+        cancelBlobExport()
         mediaConsent.cancel()
         fileSelection.cancel()
         val webView = current.webView
@@ -460,12 +533,22 @@ class AppScreenActivity : AppCompatActivity() {
 
     private fun goBackOrLeave() {
         val webView = entry?.webView
+        // native-observation-begin:system-back-prefix
+        val nativeSubject = entry
+        val nativeViewId = nativeBoundViewIdentity
+        nativeRecord(AppScreenObservation.Stage.BACK_ENTER, nativeSubject, nativeViewId)
+        // native-observation-end:system-back-prefix
+        val canGoBack = webView?.canGoBack()
         when {
-            webView != null && webView.canGoBack() -> webView.goBack()
+            canGoBack == true -> webView?.goBack()
             request.popup -> closeScreen()
             // Keep the page and its Recents entry, as a browser tab would.
             else -> moveTaskToBack(true)
         }
+        // native-observation-begin:system-back-suffix
+        nativeRecord(AppScreenObservation.Stage.BACK_RETURN, nativeSubject, nativeViewId,
+            backAction = AppScreenObservation.backReturned(canGoBack))
+        // native-observation-end:system-back-suffix
     }
 
     private fun refuseWhileClearing(): Boolean {
@@ -476,9 +559,16 @@ class AppScreenActivity : AppCompatActivity() {
     }
 
     private fun closeScreen() {
+        cancelBlobExport()
         mediaConsent.cancel()
         fileSelection.cancel()
         if (request.popup) finish() else finishAndRemoveTask()
+    }
+
+    internal fun retireIsolatedAppHome(profile: String, scope: String) {
+        if (::request.isInitialized && !request.webHome && !request.popup &&
+            request.profile == profile && request.scope == scope
+        ) closeScreen()
     }
 
     private fun switchApps() {
@@ -508,11 +598,17 @@ class AppScreenActivity : AppCompatActivity() {
             current.lastUrl = url
             // Only an app opened as itself (tile, recent, shortcut) keeps its
             // last page; a deep-linked page never becomes it.
-            if (!request.popup && request.resume) AppScreenResume.record(this, request, url, profileGeneration)
+            if (!request.popup && request.resume &&
+                (request.webHome || request.profile == AppScreenProfiles.SHARED)
+            ) AppScreenResume.record(this, request, url, profileGeneration)
         }
     }
 
+    private fun usesCompactControls(): Boolean =
+        !request.popup && (request.webHome || ScreenRequest.isIsolatedAppHome(request.key, request.profile, request.scope))
+
     private fun updateBar(url: String?) {
+        if (usesCompactControls()) return
         val host = AppScreenPolicy.displayHost(url)
         val secure = url?.startsWith("https://", ignoreCase = true) == true
         hostView.text = if (secure) "🔒 $host" else host
@@ -520,6 +616,16 @@ class AppScreenActivity : AppCompatActivity() {
         val canGoBack = entry?.webView?.canGoBack() == true
         backButton.isEnabled = canGoBack
         backButton.alpha = if (canGoBack) 1f else 0.35f
+    }
+
+    private fun goToWebHome() {
+        if (request.popup || !request.webHome) return
+        val current = entry ?: return
+        // Keep an already successful root document and its in-page state.
+        // An unfinished or failed initial root load must still be retried.
+        if (current.webView.url == request.url && !current.failedHomeDocument &&
+            current.resumeState.canRemember(request.url)) return
+        current.webView.loadUrl(request.url)
     }
 
     private fun applyTaskDescription() {
@@ -532,25 +638,40 @@ class AppScreenActivity : AppCompatActivity() {
         setTaskDescription(ActivityManager.TaskDescription(label, icon, BAR_COLOR))
     }
 
-    private fun showMenu(anchor: View) {
+    internal fun screenMenu(anchor: View): PopupMenu {
         val menu = PopupMenu(this, anchor)
-        if (!request.popup && request.webHome) menu.menu.add(0, MENU_HOME, 0, "アプリホームへ")
+        if (usesCompactControls()) {
+            val page = entry?.let { current ->
+                current.webView.url?.takeIf {
+                    AppScreenPolicy.isInScreen(it, current.origins) && current.resumeState.canRequestMedia(it)
+                } ?: current.lastUrl.takeIf { AppScreenPolicy.isInScreen(it, current.origins) }
+            } ?: request.url
+            val site = AppScreenPolicy.displayHost(page)
+            menu.menu.add(0, MENU_SITE, 0, "表示中のサイト: $site").isEnabled = false
+        }
+        if (usesCompactControls()) {
+            menu.menu.add(0, MENU_HOME, 1, "Takosumiホーム")
+            menu.menu.add(0, MENU_RELOAD, 1, "再読み込み")
+        }
         menu.menu.add(0, MENU_SHARE, 1, "共有")
-        menu.menu.add(0, MENU_BROWSER_VIEW, 1, "ブラウザの画面で開く")
-        menu.menu.add(0, MENU_BROWSER, 2, "ブラウザで開く")
+        menu.menu.add(0, MENU_BROWSER_VIEW, 1, "アプリ内ブラウザで開く")
+        menu.menu.add(0, MENU_BROWSER, 2, "外部ブラウザで開く")
         val client = request.client.takeUnless { request.popup }
         if (client != null) {
             menu.menu.add(0, MENU_CLIENT, 3, if (client.verified) "${client.name}で開く" else "${client.name}で開く…")
         }
         if (!request.popup && !request.webHome) menu.menu.add(0, MENU_CHOOSE, 4, "開き方を変える")
-        if (!request.popup && AppScreenShortcuts.isPinSupported(this)) {
+        if (!request.popup && (request.webHome || request.profile == AppScreenProfiles.SHARED) &&
+            AppScreenShortcuts.isPinSupported(this)
+        ) {
             menu.menu.add(0, MENU_PIN, 5, "ホーム画面に追加")
         }
         menu.menu.add(0, MENU_SWITCH, 6, if (request.webHome) "接続先を切り替える" else "アプリを切り替える")
         menu.menu.add(0, MENU_CLOSE, 7, "閉じる")
         menu.setOnMenuItemClickListener { item ->
             when (item.itemId) {
-                MENU_HOME -> entry?.webView?.loadUrl(request.url)
+                MENU_HOME -> if (request.webHome) goToWebHome() else switchApps()
+                MENU_RELOAD -> entry?.webView?.reload()
                 MENU_SHARE -> share()
                 MENU_BROWSER_VIEW -> openBrowserView(AppScreenRules.shareable(currentUrl() ?: appRequest().url))
                 MENU_BROWSER -> currentUrl()?.let { openInBrowser(AppScreenRules.shareable(it)) }
@@ -562,7 +683,7 @@ class AppScreenActivity : AppCompatActivity() {
             }
             true
         }
-        menu.show()
+        return menu
     }
 
     /**
@@ -669,6 +790,166 @@ class AppScreenActivity : AppCompatActivity() {
             if (requested) "ホーム画面への追加を確認してください" else "このホームアプリは追加に対応していません",
             Toast.LENGTH_SHORT,
         ).show()
+    }
+
+    private fun exportContextMatches(transfer: BlobExport, requireForeground: Boolean = true): Boolean {
+        val current = entry ?: return false
+        if (blobExport !== transfer || current !== transfer.owner || current.host !== this ||
+            !::request.isInitialized || request.popup || request.webHome || isFinishing || isDestroyed || evicted ||
+            current.webView.url != transfer.page || !current.webView.isAttachedToWindow ||
+            current.resumeState.document != transfer.document || !current.resumeState.canRequestMedia(transfer.page) ||
+            AppScreenProfileData.isClearing(current.profile) ||
+            AppScreenProfileData.generation(this, current.profile) != transfer.generation ||
+            !AppScreenDownloadRules.sameOriginBlob(transfer.url, transfer.page, request.url)
+        ) return false
+        return !requireForeground || (visible && resumed && current.webView.isShown)
+    }
+
+    private fun offerDownload(
+        current: AppScreenRegistry.Entry,
+        url: String,
+        disposition: String?,
+        mime: String?,
+        length: Long,
+    ) {
+        if (url.startsWith("blob:", ignoreCase = true)) {
+            if (blobExport != null || downloadDialog?.isShowing == true) return
+            val page = current.webView.url
+            if (page == null || current !== entry || current.host !== this || !visible || !resumed ||
+                request.popup || request.webHome || !current.resumeState.canRequestMedia(page) ||
+                !AppScreenDownloadRules.sameOriginBlob(url, page, request.url) ||
+                AppScreenProfileData.isClearing(current.profile) ||
+                AppScreenProfileData.generation(this, current.profile) != profileGeneration ||
+                length > AppScreenDownloadRules.MAX_BYTES
+            ) {
+                Toast.makeText(this, "このファイルはこの画面から保存できません", Toast.LENGTH_LONG).show()
+                return
+            }
+            val transfer = BlobExport(
+                current, profileGeneration, current.resumeState.document, page, url,
+                AppScreenDownloadRules.fileName(disposition), AppScreenDownloadRules.mime(mime),
+            )
+            blobExport = transfer
+            downloadDialog = AlertDialog.Builder(this)
+                .setTitle("ファイルを保存")
+                .setMessage("${transfer.name} を保存しますか？（最大16 MB）")
+                .setNegativeButton("キャンセル") { _, _ -> cancelBlobExport() }
+                .setPositiveButton("保存先を選ぶ") { _, _ ->
+                    if (!exportContextMatches(transfer)) {
+                        cancelBlobExport()
+                        return@setPositiveButton
+                    }
+                    val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = transfer.mime
+                        putExtra(Intent.EXTRA_TITLE, transfer.name)
+                    }
+                    transfer.awaitingPicker = true
+                    try {
+                        createExportDocument.launch(intent)
+                    } catch (_: Exception) {
+                        cancelBlobExport()
+                        Toast.makeText(this, "保存先を選べませんでした", Toast.LENGTH_LONG).show()
+                    }
+                }
+                .setOnCancelListener { cancelBlobExport() }
+                .show()
+            return
+        }
+        if (url.startsWith("https://", ignoreCase = true)) {
+            // DownloadListener does not supply the original response, request
+            // method or authenticated body. Opening the link elsewhere is an
+            // explicit separate browser action, not an in-session save.
+            if (externalDialog?.isShowing == true) return
+            externalDialog = AlertDialog.Builder(this)
+                .setTitle("この画面では保存できません")
+                .setMessage("このファイルは別のブラウザで開けます。ログイン状態が異なる場合があります。\n\n$url")
+                .setNegativeButton("キャンセル", null)
+                .setPositiveButton("外部ブラウザで開く") { _, _ -> openExternally(url) }
+                .show()
+            return
+        }
+        Toast.makeText(this, "このファイルはこの画面から保存できません", Toast.LENGTH_LONG).show()
+    }
+
+    private fun beginBlobTransfer(transfer: BlobExport) {
+        if (transfer.startedAt != 0L || transfer.documentUri == null) return
+        if (!exportContextMatches(transfer)) {
+            cancelBlobExport()
+            return
+        }
+        transfer.startedAt = SystemClock.elapsedRealtime()
+        val reader = AppScreenBlobReader(
+            transfer.owner.webView, transfer.url, transfer.page, request.url, transfer.token,
+            valid = { exportContextMatches(transfer) },
+            complete = { data -> saveBlobExport(transfer, data) },
+            failed = { failBlobExport(transfer) },
+        )
+        transfer.reader = reader
+        reader.start()
+    }
+
+    private fun saveBlobExport(transfer: BlobExport, data: ByteArray) {
+        val uri = transfer.documentUri ?: return failBlobExport(transfer)
+        if (!exportContextMatches(transfer)) return failBlobExport(transfer)
+        transfer.writing = true
+        Thread {
+            var written = false
+            try {
+                contentResolver.openOutputStream(uri, "w")?.use { output ->
+                    var offset = 0
+                    while (offset < data.size && !transfer.canceled.get()) {
+                        val count = minOf(32 * 1024, data.size - offset)
+                        output.write(data, offset, count)
+                        offset += count
+                    }
+                    output.flush()
+                    written = offset == data.size && !transfer.canceled.get()
+                }
+            } catch (_: Exception) { /* The owned partial document is removed below. */ }
+            if (!written || transfer.canceled.get()) deleteExportDocument(uri)
+            runOnUiThread {
+                if (blobExport === transfer) {
+                    blobExport = null
+                    if (written && !transfer.canceled.get() && exportCompletedContext(transfer)) {
+                        Toast.makeText(this, "保存しました", Toast.LENGTH_SHORT).show()
+                    } else {
+                        if (written) deleteExportDocument(uri)
+                        Toast.makeText(this, "保存できませんでした", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        }.start()
+    }
+
+    private fun exportCompletedContext(transfer: BlobExport): Boolean =
+        !isFinishing && !isDestroyed && visible && resumed && entry === transfer.owner &&
+            transfer.owner.host === this && transfer.owner.webView.url == transfer.page &&
+            transfer.owner.resumeState.document == transfer.document &&
+            !AppScreenProfileData.isClearing(transfer.owner.profile) &&
+            AppScreenProfileData.generation(this, transfer.owner.profile) == transfer.generation
+
+    private fun failBlobExport(transfer: BlobExport) {
+        if (blobExport !== transfer) return
+        cancelBlobExport()
+        if (visible && resumed && !isFinishing) {
+            Toast.makeText(this, "ファイルを保存できませんでした", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun cancelBlobExport() {
+        val transfer = blobExport ?: return
+        blobExport = null
+        transfer.canceled.set(true)
+        transfer.reader?.cancel()
+        downloadDialog?.dismiss()
+        downloadDialog = null
+        if (!transfer.writing) transfer.documentUri?.let { deleteExportDocument(it) }
+    }
+
+    private fun deleteExportDocument(uri: Uri) {
+        if (!AppScreenDownloadRules.selectedDocument(uri)) return
+        try { contentResolver.delete(uri, null, null) } catch (_: Exception) { /* Provider may deny cleanup. */ }
     }
 
     /**
@@ -848,6 +1129,10 @@ class AppScreenActivity : AppCompatActivity() {
 
         override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
             if (view !== entry?.webView) return
+            cancelBlobExport()
+            if (bound.isWebHomeRoot(url)) {
+                bound.failedHomeDocument = false
+            }
             // native-observation-begin:page_start
             nativeRecord(AppScreenObservation.Stage.PAGE_START, bound, nativeViewIdentity(view))
             // native-observation-end:page_start
@@ -870,7 +1155,7 @@ class AppScreenActivity : AppCompatActivity() {
             // native-observation-begin:page_finish
             nativeRecord(AppScreenObservation.Stage.PAGE_FINISH, bound, nativeViewIdentity(view))
             // native-observation-end:page_finish
-            progress.visibility = View.GONE
+            progress.visibility = View.INVISIBLE
             if (url != null && !isAllowedCommittedUrl(url, bound.origins)) {
                 leavePage(view, url, offerOnly = false)
                 return
@@ -893,11 +1178,23 @@ class AppScreenActivity : AppCompatActivity() {
             // Subresources and rendered HTTP error responses do not turn a
             // successful main document into a failed navigation.
             if (view === entry?.webView && request.isForMainFrame) {
+                cancelBlobExport()
+                if (bound.isWebHomeRoot(request.url.toString())) {
+                    bound.failedHomeDocument = true
+                }
                 if (request.url.toString() == view.url) {
                     mediaConsent.cancel()
                     fileSelection.cancel()
                 }
                 bound.resumeState.failed(request.url.toString())
+            }
+        }
+
+        override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
+            if (view === entry?.webView && request.isForMainFrame &&
+                bound.isWebHomeRoot(request.url.toString()) &&
+                errorResponse.statusCode >= 400) {
+                bound.failedHomeDocument = true
             }
         }
 
@@ -908,6 +1205,7 @@ class AppScreenActivity : AppCompatActivity() {
          */
         override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
             if (view !== entry?.webView) return
+            if (blobExport?.page != url) cancelBlobExport()
             mediaConsent.pageChanged(url)
             fileSelection.pageChanged(url)
             if (url != null && !isAllowedCommittedUrl(url, bound.origins)) {
@@ -951,8 +1249,10 @@ class AppScreenActivity : AppCompatActivity() {
 
         override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
             if (view === entry?.webView) {
+                cancelBlobExport()
                 mediaConsent.cancel()
                 fileSelection.cancel()
+                if (bound.isWebHomeRoot(error.url)) bound.failedHomeDocument = true
                 // This callback has no main-frame flag. Conservatively keep
                 // the last successful metadata even if a subframe failed TLS.
                 bound.resumeState.failed(error.url)
@@ -1012,7 +1312,7 @@ class AppScreenActivity : AppCompatActivity() {
         override fun onProgressChanged(view: WebView, newProgress: Int) {
             if (view !== entry?.webView) return
             progress.progress = newProgress
-            progress.visibility = if (newProgress in 1..99) View.VISIBLE else View.GONE
+            progress.visibility = if (newProgress in 1..99) View.VISIBLE else View.INVISIBLE
         }
 
         override fun onShowFileChooser(
@@ -1043,56 +1343,76 @@ class AppScreenActivity : AppCompatActivity() {
     }
 
     private fun buildLayout(): View {
+        val compact = usesCompactControls()
+        val dark = compact && isWebHomeDark()
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(BAR_COLOR)
+            setBackgroundColor(if (dark || !compact) BAR_COLOR else Color.WHITE)
         }
-        val bar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), 0, dp(4), 0)
-        }
-        bar.addView(barButton("✕", "閉じる") { closeScreen() })
-        hostView = TextView(this).apply {
-            setTextColor(FOREGROUND)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            typeface = Typeface.DEFAULT_BOLD
-            isSingleLine = true
-            // Long hosts keep their registrable end visible.
-            ellipsize = TextUtils.TruncateAt.START
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(6), 0, dp(6), 0)
-        }
-        bar.addView(hostView, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
-        backButton = barButton("‹", "戻る") {
-            // native-observation-begin:back-prefix
-            val nativeSubject = entry
-            val nativeViewId = nativeBoundViewIdentity
-            nativeRecord(AppScreenObservation.Stage.BACK_ENTER, nativeSubject, nativeViewId)
-            // native-observation-end:back-prefix
-            var nativeCanGoBack: Boolean? = null
-            entry?.webView?.takeIf {
-                it.canGoBack().also { value -> nativeCanGoBack = value }
-            }?.goBack()
-            // native-observation-begin:back-suffix
-            nativeRecord(AppScreenObservation.Stage.BACK_RETURN, nativeSubject, nativeViewId,
-                backAction = AppScreenObservation.backReturned(nativeCanGoBack))
-            // native-observation-end:back-suffix
-        }
-        bar.addView(backButton)
-        bar.addView(barButton("↻", "再読み込み") { entry?.webView?.reload() })
-        bar.addView(barButton("⋮", "メニュー") { showMenu(it) })
-        root.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
-
         progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
             isIndeterminate = false
-            visibility = View.GONE
+            visibility = View.INVISIBLE
         }
-        root.addView(progress, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(2)))
-
-        container = FrameLayout(this).apply { setBackgroundColor(Color.WHITE) }
-        root.addView(container, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        container = FrameLayout(this).apply { setBackgroundColor(if (dark) BAR_COLOR else Color.WHITE) }
+        if (compact) {
+            webHomeRoot = root
+            val content = FrameLayout(this).apply {
+                addView(container, FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT,
+                ))
+                addView(progress, FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(2), Gravity.TOP,
+                ))
+            }
+            val menu = barButton("⋮", "メニュー") { screenMenu(it).show() }.apply {
+                elevation = dp(2).toFloat()
+            }
+            webHomeMenu = menu
+            content.addView(menu, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP or Gravity.END).apply {
+                topMargin = dp(8)
+                marginEnd = dp(8)
+            })
+            root.addView(content, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        } else {
+            val bar = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(4), 0, dp(4), 0)
+            }
+            bar.addView(barButton("✕", "閉じる") { closeScreen() })
+            hostView = TextView(this).apply {
+                setTextColor(FOREGROUND)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                typeface = Typeface.DEFAULT_BOLD
+                isSingleLine = true
+                ellipsize = TextUtils.TruncateAt.START
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(6), 0, dp(6), 0)
+            }
+            bar.addView(hostView, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+            backButton = barButton("‹", "戻る") {
+                // native-observation-begin:back-prefix
+                val nativeSubject = entry
+                val nativeViewId = nativeBoundViewIdentity
+                nativeRecord(AppScreenObservation.Stage.BACK_ENTER, nativeSubject, nativeViewId)
+                // native-observation-end:back-prefix
+                var nativeCanGoBack: Boolean? = null
+                entry?.webView?.takeIf {
+                    it.canGoBack().also { value -> nativeCanGoBack = value }
+                }?.goBack()
+                // native-observation-begin:back-suffix
+                nativeRecord(AppScreenObservation.Stage.BACK_RETURN, nativeSubject, nativeViewId,
+                    backAction = AppScreenObservation.backReturned(nativeCanGoBack))
+                // native-observation-end:back-suffix
+            }
+            bar.addView(backButton)
+            bar.addView(barButton("↻", "再読み込み") { entry?.webView?.reload() })
+            bar.addView(barButton("⋮", "メニュー") { screenMenu(it).show() })
+            root.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
+            root.addView(progress, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(2)))
+            root.addView(container, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        }
 
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
             val bars = insets.getInsets(
@@ -1106,11 +1426,11 @@ class AppScreenActivity : AppCompatActivity() {
         return root
     }
 
-    private fun barButton(glyph: String, label: String, onClick: (View) -> Unit): TextView =
+    private fun barButton(glyph: String, label: String, color: Int = FOREGROUND, onClick: (View) -> Unit): TextView =
         TextView(this).apply {
             text = glyph
             contentDescription = label
-            setTextColor(FOREGROUND)
+            setTextColor(color)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
             gravity = Gravity.CENTER
             minWidth = dp(44)
@@ -1125,6 +1445,32 @@ class AppScreenActivity : AppCompatActivity() {
         }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    private fun isWebHomeDark(config: Configuration = resources.configuration): Boolean =
+        config.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+
+    private fun updateWebHomePalette(config: Configuration) {
+        val root = webHomeRoot ?: return
+        val menu = webHomeMenu ?: return
+        val dark = isWebHomeDark(config)
+        root.setBackgroundColor(if (dark) BAR_COLOR else Color.WHITE)
+        container.setBackgroundColor(if (dark) BAR_COLOR else Color.WHITE)
+        val foreground = if (dark) WEB_HOME_FOREGROUND_DARK else WEB_HOME_FOREGROUND_LIGHT
+        val surface = if (dark) WEB_HOME_CONTROLS_DARK else WEB_HOME_CONTROLS_LIGHT
+        menu.setTextColor(foreground)
+        val circle = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(surface)
+        }
+        val ripple = ColorStateList.valueOf((foreground and 0x00ffffff) or 0x26000000)
+        menu.background = RippleDrawable(ripple, circle, null)
+        window.statusBarColor = if (dark) BAR_COLOR else Color.WHITE
+        window.navigationBarColor = if (dark) BAR_COLOR else Color.WHITE
+        WindowCompat.getInsetsController(window, root).apply {
+            isAppearanceLightStatusBars = !dark
+            isAppearanceLightNavigationBars = !dark
+        }
+    }
 
     private companion object {
         const val STATE_URL = "com.takosumi.appscreen.state.URL"
@@ -1143,9 +1489,15 @@ class AppScreenActivity : AppCompatActivity() {
         const val MENU_BROWSER_VIEW = 6
         const val MENU_CLIENT = 7
         const val MENU_CHOOSE = 8
-        const val MENU_HOME = 9
+        const val MENU_RELOAD = 9
+        const val MENU_SITE = 10
+        const val MENU_HOME = 11
         val BAR_COLOR = Color.parseColor("#151517")
         val FOREGROUND = Color.parseColor("#F5F5F6")
+        val WEB_HOME_CONTROLS_LIGHT = Color.parseColor("#F7F7F8")
+        val WEB_HOME_CONTROLS_DARK = Color.parseColor("#202124")
+        val WEB_HOME_FOREGROUND_LIGHT = Color.parseColor("#555B65")
+        val WEB_HOME_FOREGROUND_DARK = Color.parseColor("#D5D7DD")
     }
 }
 
@@ -1174,6 +1526,7 @@ internal fun refusedMainFrame(request: WebResourceRequest, origins: ScreenOrigin
 /** Client for a webview no activity shows: keeps the policy, asks nothing. */
 internal class DetachedScreenClient(private val entry: AppScreenRegistry.Entry) : WebViewClient() {
     override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+        if (entry.isWebHomeRoot(url)) entry.failedHomeDocument = false
         entry.resumeState.started(url)
     }
 
@@ -1186,7 +1539,16 @@ internal class DetachedScreenClient(private val entry: AppScreenRegistry.Entry) 
     }
 
     override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-        if (request.isForMainFrame) entry.resumeState.failed(request.url.toString())
+        if (request.isForMainFrame) {
+            if (entry.isWebHomeRoot(request.url.toString())) entry.failedHomeDocument = true
+            entry.resumeState.failed(request.url.toString())
+        }
+    }
+
+    override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
+        if (request.isForMainFrame && entry.isWebHomeRoot(request.url.toString()) && errorResponse.statusCode >= 400) {
+            entry.failedHomeDocument = true
+        }
     }
 
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
@@ -1197,6 +1559,7 @@ internal class DetachedScreenClient(private val entry: AppScreenRegistry.Entry) 
         if (refusedMainFrame(request, entry.origins)) blockedResponse() else null
 
     override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
+        if (entry.isWebHomeRoot(error.url)) entry.failedHomeDocument = true
         entry.resumeState.failed(error.url)
         handler.cancel()
     }

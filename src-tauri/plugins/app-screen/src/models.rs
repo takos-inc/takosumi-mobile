@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
-/// Legacy app screens keep their existing browsing profile. Web homes can
-/// explicitly select an isolated UUID profile instead.
+/// Legacy app screens keep their existing browsing profile. Web homes and
+/// Android app-home requests can explicitly select an isolated UUID profile.
 pub const SHARED_PROFILE: &str = "shared";
 
 const KEY_MAX_LENGTH: usize = 512;
@@ -139,13 +139,19 @@ pub struct OpenRequest {
 impl OpenRequest {
     /// Re-checks the shell's request before any native view is created.
     pub fn validate(&self) -> crate::Result<()> {
-        if self.profile != SHARED_PROFILE && (!self.web_home || !is_isolated_profile(&self.profile)) {
+        if self.profile != SHARED_PROFILE
+            && (!is_isolated_profile(&self.profile)
+                || (!self.web_home && !self.is_android_isolated_app_home()))
+        {
             return Err(crate::Error::InvalidRequest(
                 "Only Web homes may select an isolated browsing profile.",
             ));
         }
         if self.key.trim().is_empty() || self.key.len() > KEY_MAX_LENGTH {
             return Err(crate::Error::InvalidRequest("App screen key is invalid."));
+        }
+        if !self.web_home && self.profile == SHARED_PROFILE && self.key.starts_with("app-home:") {
+            return Err(crate::Error::InvalidRequest("An app-home screen requires its isolated profile."));
         }
         if self.title.chars().count() > TITLE_MAX_CHARS {
             return Err(crate::Error::InvalidRequest("App screen title is too long."));
@@ -194,6 +200,48 @@ impl OpenRequest {
         }
         Ok(())
     }
+
+    fn is_android_isolated_app_home(&self) -> bool {
+        #[cfg(target_os = "android")]
+        {
+            let prefix = format!("app-home:{}:", self.profile);
+            self.key
+                .strip_prefix(&prefix)
+                .is_some_and(is_lower_hex_digest)
+                && self.scope.as_deref().is_some_and(is_lower_hex_digest)
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            false
+        }
+    }
+}
+
+fn is_lower_hex_digest(raw: &str) -> bool {
+    raw.len() == 64 && raw.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+/// Retire one Android app-home browsing identity without deleting its cookies.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RetireAppHomeProfileRequest {
+    pub profile: String,
+    pub scope: String,
+}
+
+impl RetireAppHomeProfileRequest {
+    pub fn validate(&self) -> crate::Result<()> {
+        if !is_isolated_profile(&self.profile) || !is_lower_hex_digest(&self.scope) {
+            return Err(crate::Error::InvalidRequest("An isolated app-home profile and scope are required."));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RetireAppHomeProfileResponse {
+    pub retired: bool,
 }
 
 impl BannerClient {
@@ -718,6 +766,26 @@ mod tests {
             home.web_home = false;
             assert_eq!(home.validate().is_ok(), profile == SHARED_PROFILE);
         }
+    }
+
+    #[test]
+    fn isolated_app_home_identity_is_android_only_and_never_falls_back_to_shared() {
+        let profile = "10448f17-8fb9-40b9-a690-4d3aaafc4e31";
+        let target = "a".repeat(64);
+        let connection = "b".repeat(64);
+        let mut app = request("https://app.example/", profile);
+        app.key = format!("app-home:{profile}:{target}");
+        app.scope = Some(connection);
+        assert_eq!(app.validate().is_ok(), cfg!(target_os = "android"));
+
+        app.scope = Some("B".repeat(64));
+        assert!(app.validate().is_err());
+        app.scope = Some("b".repeat(64));
+        app.key = format!("app-home:{profile}:{}", "A".repeat(64));
+        assert!(app.validate().is_err());
+        app.key = format!("app-home:{profile}:{target}");
+        app.profile = SHARED_PROFILE.into();
+        assert!(app.validate().is_err());
     }
 
     #[test]

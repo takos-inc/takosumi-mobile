@@ -85,6 +85,7 @@ function harness(input: {
   readonly platform?: string;
   readonly clientResult?: "opened" | "not_installed";
   readonly store?: ReturnType<typeof memoryStore>;
+  readonly context?: () => OpenContext | undefined;
 } = {}) {
   const calls: Array<{ kind: string; value: unknown }> = [];
   const choosers: ChooserRequest[] = [];
@@ -112,7 +113,7 @@ function harness(input: {
     openWeb: async (url) => void calls.push({ kind: "web", value: url }),
     store,
     platform: input.platform ?? "android",
-    context: () => context,
+    context: input.context ?? (() => context),
     showChooser: (request) => void choosers.push(request),
     now: () => new Date("2026-10-30T00:00:00.000Z"),
   });
@@ -267,6 +268,29 @@ test("an app screen's bar action brings up the chooser for that app", async () =
     [known],
   );
   expect(choosers.at(-1)?.target.key).toBe("origin:https://x.example");
+});
+
+test("switching account during a remembered-choice read supersedes that open", async () => {
+  const underlying = memoryStore();
+  const readStarted = Promise.withResolvers<void>();
+  const releaseRead = Promise.withResolvers<void>();
+  let active = context;
+  const store = {
+    ...underlying,
+    async get(key: string) {
+      readStarted.resolve();
+      await releaseRead.promise;
+      return await underlying.get(key);
+    },
+  };
+  const { router, calls, choosers } = harness({ store, context: () => active });
+  const pending = router.open(entry("app:cap_switch:web", verifiedClients));
+  await readStarted.promise;
+  active = { ...context, scope: "account-b" };
+  releaseRead.resolve();
+  expect(await pending).toEqual({ kind: "superseded" });
+  expect(calls).toEqual([]);
+  expect(choosers).toEqual([]);
 });
 
 test("recent apps are kept per (instance, account), newest first and bounded", async () => {

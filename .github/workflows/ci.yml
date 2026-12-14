@@ -14,7 +14,7 @@ concurrency:
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
-  MOBILE_KIT_SOURCE_REF: 625351e027a328ef118507831efee2cd0c9b63cf
+  MOBILE_KIT_SOURCE_REF: 5f178a47d0cf97c5e47f88fb2620dbc8b82e87f2
   TAKOSUMI_SOURCE_REF: d6347b169dc04f5036218cfb59a7e91b7d489176
 
 jobs:
@@ -954,7 +954,7 @@ jobs:
         working-directory: takosumi-mobile
       - name: Prepare the standalone iOS project generator
         if: runner.os == 'macOS'
-        timeout-minutes: 5
+        timeout-minutes: 10
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"
           HOMEBREW_NO_INSTALL_CLEANUP: "1"

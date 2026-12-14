@@ -5,6 +5,13 @@ final class DownloadUITests: XCTestCase {
     private let filesApp = XCUIApplication(bundleIdentifier: "com.apple.DocumentsApp")
     private var lastClosedAt: Date?
 
+    private func menuAction(_ title: String) -> XCUIElement {
+        let menu = app.buttons["メニュー"].firstMatch
+        XCTAssertTrue(menu.waitForExistence(timeout: 10), "The compact WebHome menu is missing")
+        menu.tap()
+        return app.buttons[title].firstMatch
+    }
+
     override func setUpWithError() throws {
         continueAfterFailure = false
         let url = try XCTUnwrap(ProcessInfo.processInfo.environment["SUMI_DOWNLOAD_URL"])
@@ -73,10 +80,11 @@ final class DownloadUITests: XCTestCase {
             // fails with both states named: whether the reload changed
             // anything separates "recoverable stall" from "stays broken".
             let starved = state()
-            let reload = app.buttons["再読み込み"].firstMatch
-            let reloaded = reload.exists
+            let reload = menuAction("再読み込み")
+            let reloaded = reload.waitForExistence(timeout: 5)
             var reopened = false
             if reloaded { reload.tap() }
+            else { app.buttons["メニュー"].tap() }
             if !link.waitForExistence(timeout: 15), let reopen {
                 // A reload that changed nothing — or no reload control at
                 // all while the screen still stands — means the WebView
@@ -126,7 +134,7 @@ final class DownloadUITests: XCTestCase {
     private func closeScreen() {
         XCTAssertFalse(exportSurfaceBlocksHost(),
                        "Cannot close the App screen while the OS export surface still blocks the host")
-        let close = app.buttons["閉じる"].firstMatch
+        let close = menuAction("閉じる")
         XCTAssertTrue(close.waitForExistence(timeout: 10), "The screen's own close control is missing")
         // An OS export surface can still be dismissing when the element
         // already exists: its tap then computes hit point {-1,-1} and lands
@@ -296,8 +304,8 @@ final class DownloadUITests: XCTestCase {
     }
 
     private func nativeHostReady() -> Bool {
-        let close = app.buttons["閉じる"].firstMatch
-        return app.state == .runningForeground && close.exists && close.isEnabled && close.isHittable
+        let menu = app.buttons["メニュー"].firstMatch
+        return app.state == .runningForeground && menu.exists && menu.isEnabled && menu.isHittable
     }
 
     private func exportSurfaceBlocksHost(requiringHostReturn: Bool = false) -> Bool {

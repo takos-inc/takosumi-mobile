@@ -7,7 +7,8 @@ use tauri::{
 use crate::models::{
     BrowserViewRequest, BrowserViewResponse, CapabilitiesResponse, ClearProfileRequest,
     ClearProfileResponse, OpenClientRequest, OpenClientResponse, OpenRequest, OpenWebRequest,
-    PendingActionResponse, PinShortcutResponse,
+    PendingActionResponse, PinShortcutResponse, RetireAppHomeProfileRequest,
+    RetireAppHomeProfileResponse,
 };
 
 #[cfg(target_os = "ios")]
@@ -34,6 +35,23 @@ impl<R: Runtime> AppScreen<R> {
         self.0
             .run_mobile_plugin("clearProfile", payload)
             .map_err(Into::into)
+    }
+
+    pub fn retire_app_home_profile(
+        &self,
+        payload: RetireAppHomeProfileRequest,
+    ) -> crate::Result<RetireAppHomeProfileResponse> {
+        #[cfg(target_os = "android")]
+        {
+            self.0
+                .run_mobile_plugin("retireAppHomeProfile", payload)
+                .map_err(Into::into)
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let _ = payload;
+            Err(crate::Error::InvalidRequest("App-home profile retirement is Android-only."))
+        }
     }
 
     pub fn capabilities(&self) -> crate::Result<CapabilitiesResponse> {

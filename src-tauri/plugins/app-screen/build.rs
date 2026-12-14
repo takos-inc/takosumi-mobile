@@ -1,6 +1,7 @@
 const COMMANDS: &[&str] = &[
     "capabilities",
     "clear_profile",
+    "retire_app_home_profile",
     "recover_profile",
     "pending_permissions",
     "resolve_permission",

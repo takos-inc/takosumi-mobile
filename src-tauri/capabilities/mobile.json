@@ -12,6 +12,7 @@
   "permissions": [
     "app-screen:default",
     "app-screen:allow-clear-profile",
+    "app-screen:allow-retire-app-home-profile",
     "barcode-scanner:allow-cancel",
     "barcode-scanner:allow-check-permissions",
     "barcode-scanner:allow-request-permissions",

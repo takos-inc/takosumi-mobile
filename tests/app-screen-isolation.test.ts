@@ -134,6 +134,12 @@ test("Android app screens are plain WebViews with no JavaScript bridge", async (
     ".kt",
   );
   expect(kotlin.size).toBeGreaterThan(3);
+  const blobReader = kotlin.get("AppScreenBlobReader.kt")!;
+  // The only exception is a typed, one-shot read/cancel of a same-origin Blob
+  // after the native Create Document picker. No page can call into native.
+  expect(blobReader).toContain("sameOriginBlob(url, page, appUrl)");
+  expect(blobReader).toContain("AppScreenDownloadRules.MAX_BYTES");
+  expect([...blobReader.matchAll(/view\.evaluateJavascript\(/gu)]).toHaveLength(3);
   for (const [name, source] of kotlin) {
     for (const bridge of [
       "addJavascriptInterface",
@@ -145,6 +151,7 @@ test("Android app screens are plain WebViews with no JavaScript bridge", async (
       "RustWebView",
       "app.tauri.WebView",
     ]) {
+      if (name === "AppScreenBlobReader.kt" && bridge === "evaluateJavascript") continue;
       expect({ name, bridge, found: source.includes(bridge) }).toEqual({ name, bridge, found: false });
     }
   }

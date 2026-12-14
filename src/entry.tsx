@@ -2,7 +2,7 @@ import { isTauri, invoke } from "@tauri-apps/api/core";
 import { platform } from "@tauri-apps/plugin-os";
 import { render } from "solid-js/web";
 import { createSignal } from "solid-js";
-import { webClientSelected } from "./web-connections.ts";
+import { ANDROID_APP_HOME_HREF, selectTakosumiEntry } from "./web-connections.ts";
 import { WebHome } from "./web-home.tsx";
 import { clearWebProfileData } from "./web-profile-data.ts";
 import { createWebPermissionPrompts, type WebPermissionPrompts } from "./web-permissions.ts";
@@ -32,7 +32,11 @@ try {
   observeBootstrap("storage_unavailable");
 }
 observeBootstrap("selection_begin");
-const web = webClientSelected(location.search, storage);
+const tauri = isTauri();
+let os: string | undefined;
+try { if (tauri) os = platform(); } catch { /* Keep Web entry usable. */ }
+const entry = selectTakosumiEntry(location.search, storage, os === "android");
+const web = entry === "web";
 observeBootstrap("selection_end");
 const legacyNavigation = document.getElementById("legacy-navigation");
 if (legacyNavigation) legacyNavigation.hidden = web;
@@ -42,13 +46,17 @@ if (!web) {
     event.preventDefault();
     location.replace("?web-client=1");
   });
-  void import("./main.tsx");
+  const appHome = entry === "app-home";
+  if (appHome) {
+    const back = legacyNavigation?.querySelector("a");
+    if (back) back.textContent = "Webホームに戻る";
+  }
+  void import("./main.tsx").then(({ mountTakosumiMobile }) => mountTakosumiMobile(appHome));
 } else {
-  let allowLegacyMobile = false;
   const [canClearData, setCanClearData] = createSignal(false);
   const [canRecover, setCanRecover] = createSignal(false);
   const [permissionPrompts, setPermissionPrompts] = createSignal<WebPermissionPrompts>();
-  if (isTauri()) {
+  if (tauri) {
     void invoke<unknown>("plugin:app-screen|capabilities").then((value) => {
       setCanClearData(typeof value === "object" && value !== null &&
         (value as Record<string, unknown>).clearProfile === true);
@@ -59,12 +67,9 @@ if (!web) {
         setPermissionPrompts(createWebPermissionPrompts(invoke));
       }
     }).catch(() => { /* Unsupported engines must not advertise data deletion. */ });
-    try {
-      const os = platform();
-      allowLegacyMobile = os === "android" || os === "ios";
-    } catch { /* An unavailable OS hint must not prevent opening Web home. */ }
   }
-  render(() => <WebHome storage={storage} allowLegacyMobile={allowLegacyMobile} observeBootstrap={observeBootstrap}
+  render(() => <WebHome storage={storage} allowLegacyMobile={os === "android" || os === "ios"}
+    appHomeHref={os === "android" ? ANDROID_APP_HOME_HREF : undefined} observeBootstrap={observeBootstrap}
     clearData={canClearData() ? (connection) => clearWebProfileData(connection, invoke) : undefined}
     recover={canRecover() ? (connection, ticket) => recoverWebProfile(connection, ticket, invoke) : undefined}
     permissionPrompts={permissionPrompts()}

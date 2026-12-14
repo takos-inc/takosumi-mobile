@@ -309,6 +309,7 @@ export interface ChooserRequest {
 export type OpenOutcome =
   | { readonly kind: "opened"; readonly mode: OpenMode }
   | { readonly kind: "chooser" }
+  | { readonly kind: "superseded" }
   | { readonly kind: "needs-confirmation" }
   | { readonly kind: "not-installed" };
 
@@ -339,7 +340,7 @@ export interface OpenRouter {
 export function createOpenRouter(input: {
   readonly opener: AppScreenOpener;
   /** Opens the app screen (icons, native request) — the launcher controller. */
-  readonly openInApp: (target: OpenTarget, options: AppScreenOpenOptions) => Promise<void>;
+  readonly openInApp: (target: OpenTarget, options: AppScreenOpenOptions, isCurrent: () => boolean) => Promise<void>;
   /** The phone's own browser (not the browser view), for 「ブラウザで開く」. */
   readonly openWeb: (url: string) => Promise<void>;
   readonly store?: ChoiceStore;
@@ -353,8 +354,7 @@ export function createOpenRouter(input: {
   const clientOf = (target: OpenTarget) => clientForPlatform(target.clients, input.platform);
   const choiceKey = (target: OpenTarget) => openChoiceKey(target, input.context());
 
-  const recordRecent = async (target: OpenTarget) => {
-    const context = input.context();
+  const recordRecent = async (target: OpenTarget, context: OpenContext | undefined) => {
     if (!context) return;
     try {
       const recent = await recordRecentApp({
@@ -363,7 +363,7 @@ export function createOpenRouter(input: {
         key: target.key,
         ...(input.now ? { now: input.now } : {}),
       });
-      input.onRecentChanged?.(recent);
+      if (context === input.context()) input.onRecentChanged?.(recent);
     } catch {
       // Recent apps are a convenience; opening must not fail for them.
     }
@@ -378,11 +378,16 @@ export function createOpenRouter(input: {
   };
 
   const choose = async (target: OpenTarget, reason: ChooserReason) => {
+    const context = input.context();
     const mode = await remembered(target);
-    input.showChooser({ target, reason, ...(mode ? { remembered: mode } : {}) });
+    if (context === input.context()) {
+      input.showChooser({ target, reason, ...(mode ? { remembered: mode } : {}) });
+    }
   };
 
   const openWith: OpenRouter["openWith"] = async (target, mode, options = {}) => {
+    const context = input.context();
+    const isCurrent = () => context === input.context();
     if (!isLaunchableAppScreenUrl(target.url)) {
       throw new Error("Only https URLs can be opened.");
     }
@@ -406,9 +411,11 @@ export function createOpenRouter(input: {
         // Opening still goes ahead when the choice cannot be stored.
       }
     }
+    if (!isCurrent()) return { kind: "superseded" };
     switch (mode) {
       case "native": {
         const result = await input.opener.openClient(openClientRequest(client!));
+        if (!isCurrent()) return { kind: "superseded" };
         if (result === "not_installed") {
           await choose(target, "not-installed");
           return { kind: "not-installed" };
@@ -422,26 +429,28 @@ export function createOpenRouter(input: {
         await input.opener.openBrowserView(target.url);
         break;
       case "in-app": {
-        const context = input.context();
         await input.openInApp(target, {
           platform: input.platform,
           resume: true,
           ...(context ? { accountsOrigins: context.accountsOrigins, scope: context.scope } : {}),
-        });
+        }, isCurrent);
         break;
       }
     }
-    await recordRecent(target);
+    if (!isCurrent()) return { kind: "superseded" };
+    await recordRecent(target, context);
     return { kind: "opened", mode };
   };
 
   return {
     async open(target) {
+      const context = input.context();
       const plan = planOpen({
         ...(clientOf(target) ? { client: clientOf(target)! } : {}),
         ...(target.clients ? { preferred: target.clients.preferred } : {}),
         ...(await remembered(target).then((mode) => (mode ? { remembered: mode } : {}))),
       });
+      if (context !== input.context()) return { kind: "superseded" };
       if (plan.kind === "choose") {
         await choose(target, plan.reason);
         return { kind: "chooser" };

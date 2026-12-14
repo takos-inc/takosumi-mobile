@@ -1,18 +1,40 @@
 # Takosumi Mobile
 
 The Tauri Takosumi client for Android, iOS, Windows, macOS and Linux. A fresh
-launch opens the shared connection picker. Choose a Takosumi instance — Hosted,
-operator-managed or self-hosted — and use its Web sign-in, home and apps.
+launch shows **ログイン** for app.takosumi.com. **別のTakosumiでログイン**
+opens a separate screen for entering a site URL. Each site serves its own sign-in, home and apps.
+With one saved connection, **続ける** opens that profile. With several, choose a
+connection from the list. Use **ログイン先を管理** to add or remove connections
+and access their local site data controls.
 The previous iOS/Android client and its saved credentials remain available
 through an explicit choice.
+
+## Android app home preview
+
+**アプリのホームを試す** opens the device-side launcher from the login
+destination controls. The official Takosumi is preselected. Sign-in uses the
+instance's advertised public client and OAuth authorization code with PKCE,
+with authentication in an OS browser session. The home loads the authorized
+installed-app list and each app's resolved launch screens.
+
+The preview uses its own Android WebView profiles for launched apps. Native
+API credentials stay in the device credential store. Each Web app still
+establishes its own session. A native Google account picker requires a
+registered Android Google client and issuer support for exchanging that
+verified identity. An authenticated WebView needs a separately authorized
+session handoff from its own origin. The Web home remains available through
+**Webホームに戻る**.
 
 ## Shared Web home
 
 The Web client retains connection selection while opening Takosumi's own Web
 sign-in, app home and management screens. Apps linked by the Web home open in
-plain native WebViews within the same browsing profile. The main screen's menu
-offers **アプリホームへ** and **接続先を切り替える**; a popup closes back to its
-opener, and the current site's host stays visible. Pages receive no
+plain native WebViews within the same browsing profile. On Android and iOS,
+Web content fills the available area. The small native menu in the upper
+corner contains **Takosumiホーム**, the current site, reload, and connection
+switching. Android uses the system Back gesture or button, and the iOS menu
+offers Back through the current page's history. Popups show their own site
+above their content and close back to their opener. Pages receive no
 Tauri IPC, native credential or management-API adapter.
 
 Browser preview: `bun run dev`, then open `http://localhost:1450/`. The preview
@@ -30,7 +52,7 @@ bunx tauri dev
 bunx tauri build --debug --no-bundle
 ```
 
-On Android/iOS, **以前のモバイル版を使っていた方 → 保存済みログインを開く**
+On Android/iOS, **別のTakosumiでログイン → 以前のモバイル版 → 保存済みログインを開く**
 opens the preserved mobile client. Its **新しいTakosumiホームへ** link returns
 to the shared Web home, including before signing in. This explicit choice is
 remembered separately when preferences are available. Switching reloads the

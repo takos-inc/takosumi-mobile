@@ -29,6 +29,7 @@ export function withAccountRemovalHook(
   adapter: MobileProductAdapter,
   onRemoving: (session: MobileSession) => Promise<void>,
   waitMs = ACCOUNT_REMOVAL_WAIT_MS,
+  beforeRemoving?: (session: MobileSession) => Promise<void>,
 ): NativeBridge {
   const secureStore = bridge.secureStore;
   if (!secureStore) return bridge;
@@ -41,6 +42,7 @@ export function withAccountRemovalHook(
         if (key.startsWith(slotPrefix)) {
           const session = await secureStore.get(key).then(parseStoredSession, () => undefined);
           if (session && (await filedUnderOwnAccount(bridge, adapter, key.slice(slotPrefix.length), session))) {
+            await beforeRemoving?.(session);
             const cleanup = onRemoving(session).catch(() => undefined);
             await Promise.race([cleanup, new Promise<void>((resolve) => setTimeout(resolve, waitMs))]);
           }

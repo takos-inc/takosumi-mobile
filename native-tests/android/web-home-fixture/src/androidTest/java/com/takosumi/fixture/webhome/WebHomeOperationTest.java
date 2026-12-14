@@ -76,7 +76,7 @@ public final class WebHomeOperationTest {
         launch();
         // INITIAL_SAVE_OBSERVATION_WAIT_BEGIN
         beginInitialSaveObservation();
-        try { one(By.text("保存して開く")); }
+        try { revealConnectionForm("別のTakosumiでログイン"); one(By.text("保存して開く"), null, true); }
         finally { if (initialSaveObservation != null) initialSaveObservation.waiting = false; }
         // INITIAL_SAVE_OBSERVATION_WAIT_END
     }
@@ -148,7 +148,8 @@ public final class WebHomeOperationTest {
             }
             if (scrollConnectionForm && !formScrollRequested
                     && (value == null || value.getVisibleBounds().isEmpty())) {
-                UiObject2 heading = device.findObject(By.text("接続先を追加").pkg(TARGET));
+                UiObject2 heading = device.findObject(By.text("ログイン先を追加").pkg(TARGET));
+                if (heading == null) heading = device.findObject(By.text("別のTakosumiでログイン").pkg(TARGET));
                 List<UiObject2> views = device.findObjects(
                     By.clazz("android.webkit.WebView").pkg(TARGET).scrollable(true));
                 if (heading != null && !heading.getVisibleBounds().isEmpty() && views.size() == 1
@@ -225,14 +226,27 @@ public final class WebHomeOperationTest {
     }
 
     private void clearConnectionData(String name) {
+        // Management is opt-in. Require the account's settings to be absent
+        // before the single explicit reveal gesture, then bind its clear action.
+        assertFalse("Saved connection settings must start collapsed",
+            device.hasObject(By.desc(name + "の設定").pkg(TARGET)));
+        one(By.text("ログイン先を管理"), null, true);
+        click("ログイン先を管理");
+        UiObject2 namedSettings = device.findObject(By.desc(name + "の設定").pkg(TARGET));
+        if (namedSettings == null || namedSettings.getVisibleBounds().isEmpty()) {
+            List<UiObject2> views = device.findObjects(By.clazz("android.webkit.WebView").pkg(TARGET).scrollable(true));
+            assertEquals("The owned picker must have one scrollable WebView", 1, views.size());
+            views.get(0).scroll(Direction.UP, 0.8f);
+        }
+        one(By.desc(name + "の設定")).click();
         long end = SystemClock.elapsedRealtime() + 15000;
         do {
             UiObject2 ready = null;
             try {
                 ConnectionLabel.Selection held = ConnectionLabel.selectClear(connectionSnapshot(), TARGET, name, origin);
                 if (held != null) {
-                    // Reacquire and revalidate the card, named remove action,
-                    // clear action and actual direct-parent identities together.
+                    // Reacquire and revalidate the card, named settings, remove
+                    // action, clear action and actual parent identities together.
                     ConnectionLabel.Selection fresh = ConnectionLabel.rebind(
                         held, connectionSnapshot(), TARGET, name, origin);
                     if (fresh != null) ready = (UiObject2) fresh.clear.identity;
@@ -249,9 +263,26 @@ public final class WebHomeOperationTest {
         throw new AssertionError("Actual App clear action did not remain profile-bound: " + name);
     }
 
-    private void nativeButton(String description) { one(By.desc(description)).click(); }
+    private void nativeButton(String description) {
+        UiObject2 button = one(By.desc(description));
+        assertEquals("The action must be a native Android control", "android.widget.TextView", button.getClassName());
+        for (UiObject2 parent = button.getParent(); parent != null; parent = parent.getParent()) {
+            assertNotEquals("Remote Web content cannot impersonate a native control",
+                "android.webkit.WebView", parent.getClassName());
+        }
+        button.click();
+    }
     private void menu(String text) { nativeButton("メニュー"); click(text); }
-    private void picker() { menu("接続先を切り替える"); expect("接続先を追加"); }
+    private void systemBack() { assertTrue("Android system Back was not delivered", device.pressBack()); }
+    private void picker() { menu("接続先を切り替える"); expect("ログイン先を管理"); }
+
+    private void revealConnectionForm(String summary) {
+        if (device.findObject(By.text("保存して開く").pkg(TARGET)) != null) return;
+        if ("ログイン先を追加".equals(summary) && !device.hasObject(By.text(summary).pkg(TARGET))) {
+            click("ログイン先を管理");
+        }
+        click(summary);
+    }
 
     private void hideKeyboardIfShown() {
         if (keyboardShown(null)) device.pressBack();
@@ -494,6 +525,7 @@ public final class WebHomeOperationTest {
         diagnostic(trace, "backReturned", false);
         // Only the latest add is retained; no input text, URL or selector.
         diagnostic(result, "connectionAdd", trace);
+        revealConnectionForm(connectionAttempts == 1 ? "別のTakosumiでログイン" : "ログイン先を追加");
         one(By.text("保存して開く"), null, true);
         List<UiObject2> fields = device.findObjects(By.clazz("android.widget.EditText").pkg(TARGET));
         assertEquals("The real connection form must contain URL and name", 2, fields.size());
@@ -533,7 +565,30 @@ public final class WebHomeOperationTest {
     }
 
     private void host(String address) {
-        one(By.desc("表示中のサイト " + address.substring("https://".length())));
+        String label = "表示中のサイト: " + address.substring("https://".length());
+        nativeButton("メニュー");
+        long end = SystemClock.elapsedRealtime() + 15000;
+        do {
+            List<UiObject2> matches = new ArrayList<>();
+            for (UiObject2 item : device.findObjects(By.text(label).pkg(TARGET))) {
+                if (item.getVisibleBounds().isEmpty()) continue;
+                boolean disabledSiteLabel = !item.isEnabled();
+                boolean webContent = false;
+                for (UiObject2 parent = item.getParent(); parent != null; parent = parent.getParent()) {
+                    if ("android.webkit.WebView".equals(parent.getClassName())) webContent = true;
+                    // AppCompat disables the menu row; its text node can still be enabled.
+                    if (!parent.isEnabled()) disabledSiteLabel = true;
+                }
+                if (!webContent && disabledSiteLabel) matches.add(item);
+            }
+            assertTrue("Ambiguous native site identity", matches.size() <= 1);
+            if (matches.size() == 1) {
+                systemBack(); // Dismiss only the trusted native menu.
+                return;
+            }
+            SystemClock.sleep(100);
+        } while (SystemClock.elapsedRealtime() < end);
+        throw new AssertionError("Actual site identity was not available in the native menu: " + label);
     }
 
     private void draft(String value, String expectedProfile) {
@@ -664,7 +719,7 @@ public final class WebHomeOperationTest {
         try {
             launch(trace);
             coldHeadingTrace = trace;
-            expect("接続先を追加");
+            expect("ログイン先を管理");
             headingReady = true;
         } finally {
             coldHeadingTrace = null;
@@ -676,11 +731,11 @@ public final class WebHomeOperationTest {
     }
 
     private void closeAndOpenMain() throws Exception {
-        nativeButton("閉じる");
+        menu("閉じる");
         // Android removes this profile's Recents task. The ordinary App icon
         // may be used to return to the connection picker, independent of the
         // platform's choice of the next foreground Recents task.
-        launch(); expect("接続先を追加");
+        launch(); expect("ログイン先を管理");
     }
 
     @Test public void wholeAppConnectionsWebHomeAndResumeStayProfileBound() throws Exception {
@@ -690,7 +745,7 @@ public final class WebHomeOperationTest {
         beginAccountBackObservation();
         boolean accountBackReturned = false;
         try {
-            nativeButton("戻る");
+            systemBack();
             accountBackReturned = true;
         } finally { finishAccountBackObservation(accountBackReturned); }
         beginHomeWaitObservation();
@@ -702,21 +757,21 @@ public final class WebHomeOperationTest {
         click("📝 Notes"); expect("Notes editor"); host(editor);
         writeDraft("work-draft", "Work");
         click("Page two"); expect("Notes page two");
-        nativeButton("戻る"); expect("Notes editor"); draft("work-draft", "Work");
-        menu("アプリホームへ"); expect("Fixture home Work");
-        nativeButton("戻る"); draft("work-draft", "Work");
+        systemBack(); expect("Notes editor"); draft("work-draft", "Work");
+        menu("Takosumiホーム"); expect("Fixture home Work");
+        systemBack(); draft("work-draft", "Work");
         cases.put("connection-web-login-home-back").put("cross-origin-no-ipc");
         String warm = document(), warmPid = pid();
         assertFalse(warmPid.isEmpty());
         picker(); reopen("Work"); draft("work-draft", "Work"); assertEquals(warm, document());
-        device.pressHome(); launch(); expect("接続先を追加"); reopen("Work");
+        device.pressHome(); launch(); expect("ログイン先を管理"); reopen("Work");
         draft("work-draft", "Work"); assertEquals(warmPid, pid()); assertEquals(warm, document());
         cases.put("warm-document-retained");
         picker(); add("Personal"); click("Sign in Personal"); expect("Fixture home Personal");
         click("📝 Notes"); writeDraft("personal-draft", "Personal");
         picker(); reopen("Work"); draft("work-draft", "Work");
-        menu("アプリホームへ"); expect("Fixture home Work");
-        nativeButton("戻る"); draft("work-draft", "Work");
+        menu("Takosumiホーム"); expect("Fixture home Work");
+        systemBack(); draft("work-draft", "Work");
         cases.put("profile-auth-and-draft-isolated");
         String before = document(), oldPid = pid();
         picker();
@@ -729,9 +784,9 @@ public final class WebHomeOperationTest {
         String fresh = document(), freshPid = pid();
         assertFalse(freshPid.isEmpty()); assertNotEquals(oldPid, freshPid); assertNotEquals(before, fresh);
         result.put("oldPid", oldPid).put("newPid", freshPid).put("beforeColdDocument", before).put("afterColdDocument", fresh);
-        menu("アプリホームへ"); expect("Fixture home Work");
+        menu("Takosumiホーム"); expect("Fixture home Work");
         picker(); reopen("Personal"); draft("personal-draft", "Personal");
-        menu("アプリホームへ"); expect("Fixture home Personal");
+        menu("Takosumiホーム"); expect("Fixture home Personal");
         cases.put("cold-process-and-profiles-restored");
         closeAndOpenMain(); reopen("Work"); closeAndOpenMain();
         clearConnectionData("Work"); expect("Workの保存データを消去しますか？");

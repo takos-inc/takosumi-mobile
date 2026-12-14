@@ -8,19 +8,27 @@ export interface WebConnection {
 export const CONNECTIONS_KEY = "takosumi.web-connections.v2";
 export const LEGACY_CONNECTIONS_KEY = "takosumi.web-connections.v1";
 export const WEB_CLIENT_KEY = "takosumi.web-client.selected.v1";
+export const OFFICIAL_TAKOSUMI_ORIGIN = "https://app.takosumi.com";
+export const ANDROID_APP_HOME_HREF = "?web-client=app";
 
-/** Open the Web home by default; retain an explicit legacy-mobile choice. */
-export function webClientSelected(
+export type TakosumiEntry = "web" | "legacy" | "app-home";
+
+/** The mobile launcher is opt-in and specific to the supported device class. */
+export function selectTakosumiEntry(
   search: string,
   storage?: Pick<Storage, "getItem" | "setItem">,
-): boolean {
+  androidAppHome = false,
+): TakosumiEntry {
   const requested = new URLSearchParams(search).get("web-client");
+  const explicit = requested === "1" || requested === "0" ||
+    (requested === "app" && androidAppHome);
+  let selected = explicit ? requested : null;
   try {
-    if (requested === "1" || requested === "0") storage?.setItem(WEB_CLIENT_KEY, requested);
-    return requested === "1" || (requested !== "0" && storage?.getItem(WEB_CLIENT_KEY) !== "0");
-  } catch {
-    return requested !== "0";
-  }
+    if (explicit && selected) storage?.setItem(WEB_CLIENT_KEY, selected);
+    if (!explicit) selected = storage?.getItem(WEB_CLIENT_KEY) ?? null;
+  } catch { /* The explicit choice still works without preferences. */ }
+  if (selected === "app" && androidAppHome) return "app-home";
+  return selected === "0" ? "legacy" : "web";
 }
 
 export function connectionOrigin(input: string): string {
@@ -87,31 +95,62 @@ export function connectionKey(connection: WebConnection): string {
     `web-home:${connection.profile}:${connection.origin}`;
 }
 
+const CONNECTIONS_UNREADABLE = "接続先の保存内容を読み込めませんでした。";
+
+export function inspectWebConnections(storage?: Pick<Storage, "getItem">): {
+  readonly connections: readonly WebConnection[];
+  readonly writable: boolean;
+  readonly source?: { readonly key: string; readonly raw: string | null };
+} {
+  if (!storage) return { connections: [], writable: false };
+  try {
+    const current = storage.getItem(CONNECTIONS_KEY);
+    const legacy = current === null;
+    const raw = legacy ? storage.getItem(LEGACY_CONNECTIONS_KEY) : current;
+    const key = legacy ? LEGACY_CONNECTIONS_KEY : CONNECTIONS_KEY;
+    return { ...inspectConnectionRows(raw, legacy), source: { key, raw } };
+  } catch {
+    return { connections: [], writable: false };
+  }
+}
+
 export function loadWebConnections(storage?: Pick<Storage, "getItem">): readonly WebConnection[] {
   if (!storage) return [];
-  const current = storage.getItem(CONNECTIONS_KEY);
-  return current !== null ? decodeConnections(current) :
-    decodeConnections(storage.getItem(LEGACY_CONNECTIONS_KEY), true);
+  const result = inspectWebConnections(storage);
+  if (!result.writable) throw new Error(CONNECTIONS_UNREADABLE);
+  return result.connections;
 }
 
 export function decodeConnections(raw: string | null, legacy = false): readonly WebConnection[] {
-  if (raw === null) return [];
+  const result = inspectConnectionRows(raw, legacy);
+  if (!result.writable) throw new Error(CONNECTIONS_UNREADABLE);
+  return result.connections;
+}
+
+/** A bad row must not obscure usable profiles or make their source replaceable. */
+function inspectConnectionRows(raw: string | null, legacy: boolean) {
+  let data: unknown;
   try {
-    const data: unknown = JSON.parse(raw);
-    if (!Array.isArray(data) || data.length > 32) throw new Error();
-    const result: WebConnection[] = [];
-    for (const item of data) {
+    data = raw === null ? [] : JSON.parse(raw);
+  } catch {
+    return { connections: [], writable: false };
+  }
+  if (!Array.isArray(data)) return { connections: [], writable: false };
+  const connections: WebConnection[] = [];
+  let writable = data.length <= 32;
+  for (const item of data.slice(0, 32)) {
+    try {
       if (!item || typeof item !== "object" ||
           typeof item.origin !== "string" || typeof item.name !== "string") throw new Error();
       const profile = legacy && item.profile === undefined ? "shared" : item.profile;
       if (typeof profile !== "string") throw new Error();
       const connection = webConnection(item.origin, item.name, profile);
-      if (!result.some((value) => connectionKey(value) === connectionKey(connection))) result.push(connection);
+      if (!connections.some((value) => connectionKey(value) === connectionKey(connection))) connections.push(connection);
+    } catch {
+      writable = false;
     }
-    return result;
-  } catch {
-    throw new Error("接続先の保存内容を読み込めませんでした。");
   }
+  return { connections, writable };
 }
 
 export function webHomeRequest(connection: WebConnection) {

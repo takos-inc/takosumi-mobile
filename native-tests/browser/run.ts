@@ -70,6 +70,14 @@ async function click(row: string, label: string) {
     button.click();
   })()`);
 }
+async function showSettings(name: string) {
+  await evaluate(`(() => {
+    document.querySelector('#connection-management-toggle')?.click();
+    [...document.querySelectorAll('.web-settings > summary')]
+      .find(summary => summary.getAttribute('aria-label') === ${JSON.stringify(`${name}の設定`)})
+      .click();
+  })()`);
+}
 async function screenshot(name: string, width: number, height: number, mobile: boolean) {
   await command("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile });
   await evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
@@ -124,26 +132,42 @@ try {
   const version = await command("Browser.getVersion");
   await command("Runtime.enable");
   await command("Page.enable");
-  await command("Page.navigate", { url: `http://127.0.0.1:${address.port}/native-tests/browser/web-home.html` });
-  const readyDeadline = Date.now() + 10_000;
-  while (!await evaluate("typeof resetFixture !== 'undefined' && document.querySelectorAll('.web-connections li').length === 3")) {
-    assert(Date.now() < readyDeadline, "Shared WebHome did not render");
-    await delay(25); // Component readiness only; data verdicts below are once-only.
+  const fixtureUrl = `http://127.0.0.1:${address.port}/native-tests/browser/web-home.html`;
+  async function navigateFixture(url: string, connectionCount: number) {
+    await command("Page.navigate", { url });
+    const readyDeadline = Date.now() + 10_000;
+    while (!await evaluate(`location.href === ${JSON.stringify(url)} && typeof resetFixture !== 'undefined' && document.querySelectorAll('.web-connections li').length === ${connectionCount}`)) {
+      assert(Date.now() < readyDeadline, "Shared WebHome did not render");
+      await delay(25); // Component readiness only.
+    }
   }
+  const officialButton = "[...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'ログイン')";
+  await navigateFixture(fixtureUrl, 3);
+  await check(`!(${officialButton})`, "Returning profiles were replaced by the first-run choice");
   const initial = await evaluate("resetFixture.snapshot().saved");
-  await check("[...document.querySelectorAll('button')].filter(b => b.textContent.trim() === '保存データを消去…').length === 2", "Shared legacy store was offered clear");
+  await check("!document.querySelector('.web-settings') && document.querySelector('#connection-setup').hidden && !!document.querySelector('#connection-management-toggle')",
+    "Management actions are exposed by default");
   await check("typeof window.__TAURI_INTERNALS__ === 'undefined'", "Fixture unexpectedly received native IPC");
+  await screenshot("mobile-saved-sign-in", 390, 844, true);
 
+  await showSettings("Work");
+  await check("[...document.querySelectorAll('button')].filter(b => b.textContent.trim() === '保存データを消去…').length === 2", "Shared legacy store was offered clear");
   await click("Work", "保存データを消去…");
   await check("document.querySelector('.web-clear')?.getAttribute('aria-label') === 'Workの保存データ消去の確認'", "Wrong confirmation target");
+  await check("document.activeElement.textContent.trim() === 'キャンセル' && document.activeElement.closest('.web-clear')",
+    "Opening the confirmation should focus its safe action");
   await check("[...document.querySelectorAll('form input,form button,.web-connection,.web-remove')].every(e => e.disabled)", "Other operations remain enabled during confirmation");
   await screenshot("desktop-confirm", 1280, 900, false);
   await screenshot("mobile-confirm", 390, 844, true);
   await click("Work", "キャンセル");
   await check("!document.querySelector('.web-clear') && resetFixture.snapshot().clears.length === 0", "Cancel triggered deletion");
+  await check("document.activeElement.textContent.trim() === '保存データを消去…'",
+    "Cancel should return focus to the action that requested confirmation");
 
   await evaluate("document.querySelector('.web-connection').click()");
   await check("document.querySelector('.web-connection small').textContent.includes('前の画面')", "Prior open control was not established");
+  await check("!document.querySelector('.web-settings')", "Opening a saved profile did not close management");
+  await showSettings("Work");
   await click("Work", "保存データを消去…");
   await click("Work", "保存データを消去");
   await check("document.querySelector('.web-clear').textContent.includes('消去しています') && [...document.querySelectorAll('.web-clear button')].every(b => b.disabled)", "Pending clear does not lock controls");
@@ -160,6 +184,7 @@ try {
   await check("!document.querySelector('.web-connection small').textContent.includes('前の画面')", "Cleared connection still offers old page");
   assert.deepEqual(await evaluate("resetFixture.snapshot().saved"), initial, "Clear removed connection settings");
 
+  await showSettings("Personal");
   await click("Personal", "保存データを消去…");
   await click("Personal", "保存データを消去");
   await evaluate("resetFixture.fail('Synthetic native refusal')");
@@ -207,12 +232,156 @@ try {
   await evaluate(`resetFixture.permissions.finishList([${JSON.stringify(firstPrompt)}])`);
   await check(`!${permissionPanel}`, "A late snapshot revived a retired permission surface");
   await check("resetFixture.permissions.snapshot().unlistened === 3", "Permission registrations were not released exactly once");
+
+  const emptyUrl = `${fixtureUrl}?empty=official`;
+  await navigateFixture(emptyUrl, 0);
+  await check(`(${officialButton}) && !document.querySelector('#connection-setup').open && resetFixture.snapshot().opened.length === 0 && resetFixture.snapshot().saved === null`,
+    "First run should offer the official site without exposing the custom form or opening a site");
+  await screenshot("mobile-first-connection", 390, 844, true);
+  await check("!document.querySelector('#connection-setup .web-legacy summary').checkVisibility()",
+    "Old sign-in options clutter the initial screen");
+  await check(`(() => {
+    const primary = (${officialButton}).getBoundingClientRect();
+    const alternate = document.querySelector('#connection-setup > summary').getBoundingClientRect();
+    const brand = document.querySelector('.web-heading h1').getBoundingClientRect();
+    return primary.height >= 44 && alternate.top >= primary.bottom && alternate.height >= 44 &&
+      alternate.bottom <= innerHeight - 24 && primary.top - brand.bottom >= 24 &&
+      primary.top - brand.bottom <= 40;
+  })()`, "The welcome should group its two actions directly below the brand");
+  await screenshot("small-first-connection", 320, 640, true);
+  await check(`(() => {
+    const summary = document.querySelector('#connection-setup > summary');
+    return summary.getBoundingClientRect().bottom <= innerHeight &&
+      document.documentElement.scrollWidth === innerWidth &&
+      !document.querySelector('#connection-url').checkVisibility();
+  })()`, "The first-run actions overflow a small screen or show the URL form");
+  await command("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] });
+  await screenshot("dark-first-connection", 390, 844, true);
+  await check("getComputedStyle(document.body).backgroundColor === 'rgb(18, 19, 22)'",
+    "Sign-in did not follow the device's dark appearance");
+  await command("Emulation.setEmulatedMedia", { features: [] });
+  await evaluate(`(() => { const button = ${officialButton}; button.click(); button.click(); })()`);
+  const official = await evaluate("resetFixture.snapshot()");
+  assert.equal(official.saved.length, 1, "One selection must create one profile");
+  assert.deepEqual(official.opened, official.saved, "The official site must open using the saved profile");
+  assert.match(official.saved[0].profile, /^[0-9a-f-]{36}$/);
+  assert.equal(official.saved[0].origin, "https://app.takosumi.com");
+  assert.equal((await evaluate("resetFixture.openRequests()"))[0].url, "https://app.takosumi.com/");
+  await navigateFixture(`${emptyUrl}&reopen`, 1);
+  await check("document.querySelector('.web-recent small').textContent === '続ける' && resetFixture.snapshot().opened.length === 0",
+    "A fresh shell should offer the last profile without opening it over a pending navigation");
+  await screenshot("mobile-returning-sign-in", 390, 844, true);
+  await check(`(() => {
+    const resume = document.querySelector('.web-recent');
+    const button = resume.querySelector('small');
+    const brand = document.querySelector('.web-heading h1').getBoundingClientRect();
+    const gap = button.getBoundingClientRect().top - brand.bottom;
+    return gap >= 24 && gap <= 48 &&
+      getComputedStyle(button).backgroundColor === 'rgb(200, 56, 49)' &&
+      resume.querySelector('strong').classList.contains('web-sr-only') &&
+      resume.querySelector('span').classList.contains('web-sr-only') &&
+      document.querySelector('#connection-setup').hidden;
+  })()`, "The single official profile should show one compact action without duplicating the brand or exposing setup");
+  await evaluate("document.querySelector('#connection-management-toggle').click()");
+  await check(`document.activeElement === document.querySelector('.web-management-heading h1') &&
+    !document.querySelector('#connection-setup').hidden &&
+    document.querySelector('.web-settings summary').getAttribute('aria-label') === 'Takosumiの設定'`,
+    "Opening management should focus its heading and reveal setup and settings");
+  await screenshot("mobile-login-management", 390, 844, true);
+  await evaluate("document.querySelector('.web-management-heading button').click()");
+  await check(`document.activeElement === document.querySelector('#connection-management-toggle') &&
+    document.querySelector('#connection-setup').hidden && !document.querySelector('.web-settings') &&
+    resetFixture.snapshot().opened.length === 0`, "Back should restore the launcher and focus without opening a profile");
+  await evaluate("document.querySelector('.web-recent').click()");
+  const reopened = (await evaluate("resetFixture.openRequests()"))[0];
+  assert.equal(reopened.profile, official.saved[0].profile);
+  assert.equal(reopened.url, "https://app.takosumi.com/");
+  assert.equal(reopened.resume, true);
+  await showSettings("Takosumi");
+  await click("Takosumi", "接続先から外す");
+  await check(`Boolean(${officialButton})`, "The first-run option did not return after removing the only connection");
+  await check(`document.activeElement === (${officialButton})`, "Removing the final profile should focus sign-in");
+
+  await navigateFixture(`${fixtureUrl}?empty=custom`, 0);
+  await check("document.querySelector('#connection-setup > summary').textContent === '別のTakosumiでログイン'",
+    "The other Takosumi option is not presented as a sign-in");
+  await evaluate("document.querySelector('#connection-setup > summary').click()");
+  await check("document.querySelector('#connection-setup').open && document.querySelector('.web-legacy summary').checkVisibility()",
+    "The alternate and legacy sign-in options are not accessible after expanding");
+  await check(`!(${officialButton}).checkVisibility() &&
+    !document.querySelector('.web-heading').checkVisibility() &&
+    document.activeElement === document.querySelector('.web-alternate-title')`,
+    "The alternate sign-in should replace the welcome and receive focus without opening the keyboard");
+  await screenshot("mobile-custom-sign-in", 390, 844, true);
+  await screenshot("landscape-custom-sign-in", 640, 320, true);
+  await check("document.querySelector('.web-sign-in-back').getBoundingClientRect().top >= 0",
+    "The alternate sign-in back action is clipped in landscape");
+  await evaluate("document.querySelector('.web-sign-in-back').click()");
+  await check(`(${officialButton}).checkVisibility() && !document.querySelector('#connection-setup').open &&
+    document.activeElement === document.querySelector('#connection-setup > summary') &&
+    resetFixture.snapshot().saved === null && resetFixture.snapshot().opened.length === 0`,
+    "Back should restore the welcome and focus without saving or opening a connection");
+  await evaluate("document.querySelector('#connection-setup > summary').click()");
+  await evaluate(`(() => {
+    const field = document.querySelector('#connection-url');
+    field.value = 'https://self-hosted.example';
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    field.form.requestSubmit();
+  })()`);
+  const custom = await evaluate("resetFixture.snapshot()");
+  assert.equal(custom.saved.length, 1);
+  assert.deepEqual(custom.opened, custom.saved);
+  assert.equal(custom.saved[0].origin, "https://self-hosted.example");
+  assert.notEqual(custom.saved[0].profile, official.saved[0].profile);
+  assert.equal((await evaluate("resetFixture.openRequests()"))[0].url, "https://self-hosted.example/");
+  await check("!document.querySelector('#connection-setup').open", "Setup stayed expanded after saving");
+
+  await navigateFixture(`${fixtureUrl}?empty=corrupt`, 1);
+  const damaged = await evaluate("resetFixture.snapshot().saved");
+  await check(`document.querySelector('[role=alert]').textContent.includes('すべて読み込めません') &&
+    !document.querySelector('#connection-setup') && !document.querySelector('#connection-management-toggle')`,
+    "Corrupted preferences must prevent editing while keeping intact rows available");
+  await evaluate("document.querySelector('.web-connection').click()");
+  await check("resetFixture.snapshot().opened.length === 1", "The intact saved profile should still open");
+  assert.deepEqual(await evaluate("resetFixture.snapshot().saved"), damaged, "Opening an intact profile rewrote damaged preferences");
+  await evaluate(`(() => {
+    resetFixture.restorePreferenceRead();
+    [...document.querySelectorAll('button')].find(button => button.textContent.trim() === '再試行').click();
+  })()`);
+  await check(`!document.querySelector('[role=alert]') && document.querySelectorAll('.web-connection').length === 3 &&
+    document.querySelector('#connection-management-toggle')`,
+    "Retry should restore editing only after storage becomes readable");
+
+  await navigateFixture(fixtureUrl, 3);
+  await evaluate(`(() => {
+    document.querySelector('#connection-management-toggle').click();
+    document.querySelector('#connection-setup > summary').click();
+    resetFixture.changePreferenceSource();
+    const field = document.querySelector('#connection-url');
+    field.value = 'https://new.example';
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    field.form.requestSubmit();
+  })()`);
+  await check(`resetFixture.snapshot().saved.every(row => row.futureField === 'keep') &&
+    resetFixture.snapshot().opened.length === 0 &&
+    document.querySelector('[role=alert]').textContent.includes('別の画面で変更')`,
+    "A concurrent preference edit with the same normalized rows should be preserved");
+
+  await navigateFixture(`${fixtureUrl}?empty=many`, 32);
+  await screenshot("mobile-many-logins", 390, 844, true);
+  await check(`document.querySelector('#connection-management-toggle').getBoundingClientRect().bottom <= innerHeight`,
+    "The management button should remain above a long list");
+  await evaluate("document.querySelector('#connection-management-toggle').click()");
+  await check(`document.querySelector('#connection-setup > summary').getBoundingClientRect().bottom <= innerHeight &&
+    document.querySelector('.web-app-home-link').getBoundingClientRect().bottom <= innerHeight`,
+    "The add and app-home actions should remain above a long list");
   assert.equal(errors.length, 0, JSON.stringify(errors));
   assert.deepEqual(await sourceHashes(), before, "Fixture or shared source changed during the run");
-  finalReceipt = { result: "pass", component: "shared WebHome + clear and permission adapters",
+  finalReceipt = { result: "pass", component: "shared WebHome + connection, clear and permission adapters",
     native: "synthetic, no engine deletion or native permission", node: process.version, browser: version, sourceHashes: before,
     cases: ["shared clear hidden", "confirmation lock", "cancel", "pending", "false receipt", "completed receipt", "native refusal", "preference removal",
-      "permission initial snapshot ordering", "permission answer ordering", "permission failure and explicit retry", "retired permission callbacks and snapshots"], final };
+      "permission initial snapshot ordering", "permission answer ordering", "permission failure and explicit retry", "retired permission callbacks and snapshots",
+      "official first connection", "reuse last saved profile after remount", "custom first connection", "corrupt preferences read-only retry", "concurrent preferences are preserved", "management with 32 logins"], final };
  } catch (error) {
   testError = error;
   startupObservation.failure(error);
@@ -246,4 +415,4 @@ try {
 }
 assert(finalReceipt && lifecycle, "No completed UI and browser lifecycle receipt");
 await writeFile(`${output}/receipt.json`, JSON.stringify({ ...finalReceipt, lifecycle, privateProfileRemoved: true }, null, 2));
-console.log("PASS: real shared WebHome clear and permission ordering/error/retirement; native adapters are simulated");
+console.log("PASS: real shared WebHome connection, clear and permission cases; native adapters are simulated");

@@ -1,5 +1,6 @@
 package com.takosumi.appscreen
 
+import android.content.Intent
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -138,6 +139,34 @@ class AppScreenPolicyTest {
             putExtra(AppScreenLaunch.EXTRA_KEY, "web-home:22222222-2222-4222-8222-222222222222:https://sumi.example")
         }
         assertEquals(null, AppScreenLaunch.parse(context, conflictingIdentity))
+    }
+
+    @Test
+    fun isolatedAppHomeNeedsOneProcessPermitAndRetiresItsExactScope() {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val profile = "99999999-9999-4999-8999-999999999999"
+        val scope = "b".repeat(64)
+        val key = "app-home:$profile:${"a".repeat(64)}"
+        val app = ScreenRequest(key, "https://app.example/", "App", profile = profile, scope = scope)
+        val intent = AppScreenLaunch.documentIntent(context, app)
+        assertTrue(app.hasConsistentProfile())
+        assertEquals(null, AppScreenLaunch.parse(context, intent))
+        assertEquals(null, ScreenRequest.checkedProfile(profile, false, key, "B".repeat(64)))
+        assertEquals(false, app.copy(profile = "shared").hasConsistentProfile())
+
+        assertTrue(AppScreenLaunch.allowInProcessLaunch(app))
+        assertEquals(app, AppScreenLaunch.parse(context, intent))
+        assertEquals(null, AppScreenLaunch.parse(context, intent)) // permit is single use
+        AppScreenLaunch.remember(context, app)
+        assertEquals(null, AppScreenLaunch.parse(context, Intent(intent).apply {
+            removeExtra(AppScreenLaunch.EXTRA_URL)
+        })) // no persisted isolated launch
+
+        assertEquals(false, AppScreenLaunch.retireIsolatedAppProfile(profile, "c".repeat(64)))
+        assertEquals(true, AppScreenLaunch.retireIsolatedAppProfile(profile, scope))
+        assertEquals(true, AppScreenLaunch.retireIsolatedAppProfile(profile, scope))
+        assertEquals(false, AppScreenLaunch.allowInProcessLaunch(app))
+        assertEquals(null, AppScreenLaunch.parse(context, intent))
     }
 
     @Test

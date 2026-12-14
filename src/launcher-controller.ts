@@ -22,6 +22,7 @@ export interface LauncherController {
   readonly openTarget: (
     target: AppScreenTarget,
     options?: AppScreenOpenOptions,
+    isCurrent?: () => boolean,
   ) => Promise<void>;
   /** A deep-linked URL: the known app with that origin, else its own screen. */
   readonly openUrl: (url: string, options?: AppScreenOpenOptions) => Promise<void>;
@@ -83,7 +84,12 @@ export function createLauncherController(input: {
       new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), iconWaitMs)),
     ]);
 
-  const open = async (target: AppScreenTarget, options?: AppScreenOpenOptions) => {
+  const open = async (
+    target: AppScreenTarget,
+    options?: AppScreenOpenOptions,
+    isCurrent?: () => boolean,
+  ) => {
+    if (isCurrent && !isCurrent()) return;
     // A Takosumi page outside sign-in (the dashboard, account pages) never
     // runs in an app screen; it opens in the browser view.
     if (!opensInAppScreen(target.url, options?.accountsOrigins ?? [])) {
@@ -91,6 +97,7 @@ export function createLauncherController(input: {
       return;
     }
     const png = await withinBudget(iconPng(target));
+    if (isCurrent && !isCurrent()) return;
     await input.opener.open(appScreenOpenRequest(target, png, options));
   };
 
@@ -100,8 +107,8 @@ export function createLauncherController(input: {
     },
     entries: () => entries,
     iconDataUrl,
-    async openTarget(target, options) {
-      await open(target, options);
+    async openTarget(target, options, isCurrent) {
+      await open(target, options, isCurrent);
     },
     async openUrl(url, options) {
       await open(resolveAppScreenTarget(url, entries), options);

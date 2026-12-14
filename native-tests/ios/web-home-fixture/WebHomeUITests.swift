@@ -15,7 +15,7 @@ final class WebHomeUITests: XCTestCase {
         XCTAssertTrue(origin.hasPrefix("https://127.0.0.1:"))
         app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         launchApp("initial")
-        XCTAssertTrue(app.buttons["保存して開く"].waitForExistence(timeout: 20), "The whole App did not render WebHome")
+        _ = disclosure("別のTakosumiでログイン", timeout: 20)
     }
 
     private func launchApp(_ stage: String) {
@@ -48,7 +48,11 @@ final class WebHomeUITests: XCTestCase {
         let url = try XCTUnwrap(URL(string: address))
         let host = try XCTUnwrap(url.host)
         let port = try XCTUnwrap(url.port)
-        XCTAssertTrue(app.staticTexts["表示中のサイト \(host):\(port)"].waitForExistence(timeout: 10))
+        let label = "表示中のサイト \(host):\(port)"
+        let site = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", label),
+                                             object: app.buttons["メニュー"].firstMatch)
+        XCTAssertEqual(XCTWaiter.wait(for: [site], timeout: 10), .completed)
+        XCTAssertFalse(app.staticTexts[label].exists, "WebHome must not show a persistent site row")
     }
 
     private func connection(_ name: String) -> XCUIElement {
@@ -61,9 +65,34 @@ final class WebHomeUITests: XCTestCase {
                        "The connection field did not receive the requested input")
     }
 
-    private func addConnection(_ name: String) {
+    /// WebKit can expose HTML <summary> as nested buttons or as a disclosure
+    /// triangle. Tap the unique outer control with the exact accessible label.
+    private func disclosure(_ label: String, alternateLabel: String? = nil, timeout: TimeInterval = 10) -> XCUIElement {
+        let exact = NSPredicate(format: "label == %@ OR label == %@", label, alternateLabel ?? label)
+        let buttons = app.webViews.buttons.matching(exact)
+        let triangles = app.webViews.disclosureTriangles.matching(exact)
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            buttons.firstMatch.exists || triangles.firstMatch.exists
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: timeout), .completed,
+                       "Missing WebHome disclosure: \(label)")
+        let controls = buttons.allElementsBoundByIndex + triangles.allElementsBoundByIndex
+        let outer = controls.indices.filter { index in
+            controls.indices.allSatisfy { other in
+                index == other || (controls[index].frame != controls[other].frame &&
+                                   controls[index].frame.contains(controls[other].frame))
+            }
+        }
+        XCTAssertEqual(outer.count, 1, "Ambiguous WebHome disclosure: \(label)")
+        return controls[outer[0]]
+    }
+
+    private func addConnection(_ name: String, savedConnections: Bool = false) {
+        if savedConnections { openConnectionManagement() }
+        let summary = disclosure(savedConnections ? "ログイン先を追加" : "別のTakosumiでログイン")
+        summary.tap()
         let nameInput = app.webViews.textFields.matching(NSPredicate(format: "placeholderValue == %@", "自分のTakosumi")).firstMatch
-        let urlInput = app.webViews.textFields.matching(NSPredicate(format: "placeholderValue == %@", "https://app.takosumi.com")).firstMatch
+        let urlInput = app.webViews.textFields.matching(NSPredicate(format: "placeholderValue == %@", "https://takosumi.example.com")).firstMatch
         XCTAssertTrue(nameInput.waitForExistence(timeout: 10))
         nameInput.tap()
         app.typeText(name)
@@ -92,7 +121,17 @@ final class WebHomeUITests: XCTestCase {
 
     private func picker() {
         menu("接続先を切り替える")
-        XCTAssertTrue(app.buttons["保存して開く"].waitForExistence(timeout: 10))
+        XCTAssertTrue(connection("Work").waitForExistence(timeout: 10))
+    }
+
+    private func close() {
+        menu("閉じる")
+    }
+
+    private func home() {
+        let button = app.buttons["メニュー"].firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 10), "The native WebHome menu is missing")
+        menu("Takosumiホーム")
     }
 
     private func reopen(_ name: String) {
@@ -138,7 +177,7 @@ final class WebHomeUITests: XCTestCase {
         expect("Instance data instance-Work")
         link("Account settings")
         expect("Account settings Work")
-        app.buttons["戻る"].tap()
+        menu("戻る")
         expect("Fixture home Work")
         link("📝 Notes")
         expect("Notes editor")
@@ -146,12 +185,15 @@ final class WebHomeUITests: XCTestCase {
         writeDraft("work-draft")
         link("Page two")
         expect("Notes page two")
-        app.buttons["戻る"].tap()
+        menu("戻る")
         expect("Notes editor")
         expectDraft("work-draft")
-        menu("アプリホームへ")
+        home()
+        try expectHost(origin)
         expect("Fixture home Work")
-        app.buttons["戻る"].tap()
+        home()
+        expect("Fixture home Work")
+        menu("戻る")
         expectDraft("work-draft")
         let workDocument = liveDocument()
 
@@ -165,7 +207,7 @@ final class WebHomeUITests: XCTestCase {
         XCTAssertEqual(liveDocument(), workDocument, "Foreground resume replaced its live page")
 
         picker()
-        addConnection("Personal")
+        addConnection("Personal", savedConnections: true)
         link("Sign in Personal")
         expect("Fixture home Personal")
         link("📝 Notes")
@@ -174,9 +216,9 @@ final class WebHomeUITests: XCTestCase {
         picker()
         reopen("Work")
         expectDraft("work-draft")
-        menu("アプリホームへ")
+        home()
         expect("Fixture home Work")
-        app.buttons["戻る"].tap()
+        menu("戻る")
         expectDraft("work-draft")
         let beforeCold = liveDocument()
         picker()
@@ -193,21 +235,23 @@ final class WebHomeUITests: XCTestCase {
         expectDraft("work-draft")
         try expectHost(editor)
         XCTAssertNotEqual(liveDocument(), beforeCold, "Cold launch reused the terminated document")
-        menu("アプリホームへ")
+        home()
         expect("Fixture home Work")
         picker()
         reopen("Personal")
         expectDraft("personal-draft")
-        menu("アプリホームへ")
+        home()
         expect("Fixture home Personal")
-        app.buttons["閉じる"].tap()
+        close()
         XCTAssertTrue(connection("Work").waitForExistence(timeout: 10))
         reopen("Work")
-        app.buttons["閉じる"].tap()
-        XCTAssertTrue(app.buttons["保存して開く"].waitForExistence(timeout: 10))
+        close()
+        XCTAssertTrue(connection("Work").waitForExistence(timeout: 10))
 
         // Both native screens are closed. The actual shared confirmation must
         // name Work before any deletion is authorized, preserving Personal.
+        openConnectionManagement(); let settings = disclosure("Workの設定", alternateLabel: "Workの設定, 設定")
+        settings.tap()
         let clear = app.buttons["保存データを消去…"].firstMatch
         XCTAssertTrue(clear.waitForExistence(timeout: 15))
         clear.tap()
@@ -222,15 +266,15 @@ final class WebHomeUITests: XCTestCase {
         expect("Fixture home Work")
         link("📝 Notes")
         expectDraft("")
-        app.buttons["閉じる"].tap()
+        close()
         XCTAssertTrue(connection("Personal").waitForExistence(timeout: 10))
         reopen("Personal")
         expect("Fixture home Personal")
         expect("Instance data instance-Personal")
         link("📝 Notes")
         expectDraft("personal-draft")
-        app.buttons["閉じる"].tap()
-        XCTAssertTrue(app.buttons["保存して開く"].waitForExistence(timeout: 10))
+        close()
+        XCTAssertTrue(connection("Work").waitForExistence(timeout: 10))
     }
 
     private enum ResumeStateEndpoint: String {
@@ -269,5 +313,11 @@ final class WebHomeUITests: XCTestCase {
             return draft.exists
         }, object: nil)
         return XCTWaiter.wait(for: [ready], timeout: 15) == .completed
+    }
+
+    private func openConnectionManagement() {
+        let toggle = app.webViews.buttons["ログイン先を管理"].firstMatch
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10))
+        toggle.tap()
     }
 }
