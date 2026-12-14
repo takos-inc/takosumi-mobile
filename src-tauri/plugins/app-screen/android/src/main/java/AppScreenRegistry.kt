@@ -84,6 +84,14 @@ internal object AppScreenRegistry {
             !ScreenRequest.isIsolatedAppHome(it.key, profile, it.scope?.takeIf { value -> value == scope })
     }
 
+    fun isolatedProfilesForScope(scope: String): Set<String> = entries.values
+        .filter {
+            !it.destroyed && !it.popup && it.profile != AppScreenProfiles.SHARED &&
+                ScreenRequest.isIsolatedAppHome(it.key, it.profile, it.scope?.takeIf { value -> value == scope })
+        }
+        .map { it.profile }
+        .toSet()
+
     /** Drop only this app-home scope and its popups; Web homes and other profiles stay live. */
     fun retireIsolatedApps(profile: String, scope: String) {
         val roots = entries.values.filter {

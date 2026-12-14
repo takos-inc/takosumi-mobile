@@ -93,6 +93,12 @@ impl<R: Runtime> AppScreen<R> {
             .map_err(Into::into)
     }
 
+    pub fn show_shell(&self) -> crate::Result<()> {
+        self.0
+            .run_mobile_plugin("showShell", ())
+            .map_err(Into::into)
+    }
+
     pub fn take_pending_action(&self) -> crate::Result<PendingActionResponse> {
         self.0
             .run_mobile_plugin("takePendingAction", ())

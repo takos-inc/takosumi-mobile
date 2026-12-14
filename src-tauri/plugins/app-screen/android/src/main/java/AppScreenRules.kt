@@ -182,7 +182,7 @@ internal object AppScreenRules {
         if ((!webHome && origin != appOrigin) || isShellHost(hostOf(origin))) return false
         if (webHome) {
             val path = runCatching { java.net.URI(rawUrl).rawPath }.getOrNull() ?: return false
-            if (path in ACCOUNTS_SIGN_IN_PATHS) return false
+            if (path in ACCOUNTS_SIGN_IN_PATHS || path == "/install") return false
         }
         if (rawUrl.any { it.isWhitespace() }) return false
         val query = rawUrl.substringAfter('?', "")
@@ -252,11 +252,14 @@ internal object AppScreenRules {
     private val RETURN_URI_SCHEME_PATTERN = Regex("^[a-z][a-z0-9+.-]*$")
     private val DRIVE_PREFIX_PATTERN = Regex("^[A-Za-z]:")
 
+    private fun utf8ByteLength(value: String): Int =
+        value.toByteArray(Charsets.UTF_8).size
+
     private fun hasUnsafeInstallBytes(value: String): Boolean =
         value.any { it.code <= 0x1f || it.code == 0x7f }
 
     private fun isCanonicalRepoDirPath(value: String): Boolean {
-        if (value.isEmpty() || value.trim() != value || value.length > 1_024 ||
+        if (value.isEmpty() || value.trim() != value || utf8ByteLength(value) > 1_024 ||
             value.startsWith("/") || value.startsWith("./") || value.endsWith("/") ||
             value.contains('\\') || value.contains('\u0000') || DRIVE_PREFIX_PATTERN.containsMatchIn(value)
         ) return false
@@ -265,7 +268,7 @@ internal object AppScreenRules {
     }
 
     private fun isValidHandoffReturnUri(value: String): Boolean {
-        if (value.isEmpty() || value.length > 2_048 || value.trim() != value ||
+        if (value.isEmpty() || utf8ByteLength(value) > 2_048 || value.trim() != value ||
             hasUnsafeInstallBytes(value) || value.contains('?') || value.contains('#')
         ) return false
         val sep = value.indexOf("://")
@@ -291,7 +294,7 @@ internal object AppScreenRules {
      * `resume == false`.
      */
     fun isWebHomeInstallUrl(raw: String): Boolean {
-        if (raw.isEmpty() || raw.length > INSTALL_HANDOFF_MAX_LENGTH ||
+        if (raw.isEmpty() || utf8ByteLength(raw) > INSTALL_HANDOFF_MAX_LENGTH ||
             raw.trim() != raw || hasUnsafeInstallBytes(raw) || raw.contains('#')
         ) return false
         if (!raw.startsWith("https://", ignoreCase = true)) return false
@@ -315,7 +318,7 @@ internal object AppScreenRules {
             val key = decode(if (sep < 0) pair else pair.substring(0, sep)) ?: return false
             val value = decode(if (sep < 0) "" else pair.substring(sep + 1)) ?: return false
             if (key !in ALLOWED_INSTALL_PARAMS || !seen.add(key)) return false
-            if (value.isEmpty() || value.length > INSTALL_HANDOFF_MAX_LENGTH ||
+            if (value.isEmpty() || utf8ByteLength(value) > INSTALL_HANDOFF_MAX_LENGTH ||
                 value.trim() != value || hasUnsafeInstallBytes(value)
             ) return false
             when (key) {

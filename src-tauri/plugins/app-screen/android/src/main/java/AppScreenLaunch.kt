@@ -240,10 +240,18 @@ internal object AppScreenLaunch {
 
     fun isRetiredIsolatedAppProfile(profile: String): Boolean = isolatedApps.isRetired(profile)
 
-    /** Retire this scope's profile, or fence an unregistered profile with no live entry. */
-    fun retireIsolatedAppProfile(profile: String, scope: String): Boolean {
+    /** Retire this scope's profile (or every profile owned by this scope when profile is null). */
+    fun retireIsolatedAppProfile(profile: String?, scope: String): Boolean {
+        if (!Regex("[0-9a-f]{64}").matches(scope)) return false
+        if (profile == null) {
+            val targets = isolatedApps.profilesForScope(scope) + AppScreenRegistry.isolatedProfilesForScope(scope)
+            var ok = true
+            for (target in targets) {
+                if (!retireIsolatedAppProfile(target, scope)) ok = false
+            }
+            return ok
+        }
         if (!AppScreenProfiles.isValid(profile) || profile == AppScreenProfiles.SHARED ||
-            !Regex("[0-9a-f]{64}").matches(scope) ||
             profile in failedIsolatedAppRetirements ||
             AppScreenRegistry.hasConflictingIsolatedApp(profile, scope)
         ) return false
@@ -255,7 +263,14 @@ internal object AppScreenLaunch {
             failedIsolatedAppRetirements.add(profile)
             return false
         }
-        return !AppScreenRegistry.hasProfile(profile)
+        var ok = !AppScreenRegistry.hasProfile(profile)
+        // Also retire any earlier process-local profiles owned by the same scope (e.g. before a JS reload).
+        val siblings = (isolatedApps.profilesForScope(scope) + AppScreenRegistry.isolatedProfilesForScope(scope))
+            .filter { it != profile && (!isolatedApps.isRetired(it) || AppScreenRegistry.hasProfile(it)) }
+        for (sibling in siblings) {
+            if (!retireIsolatedAppProfile(sibling, scope)) ok = false
+        }
+        return ok
     }
 
     private fun isAuthorizedIsolatedApp(request: ScreenRequest): Boolean {

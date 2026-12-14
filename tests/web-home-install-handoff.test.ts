@@ -8,6 +8,7 @@ import {
   type ParsedInstallHandoffDeepLink,
 } from "../src/install-handoff.ts";
 import { createGuardedTauriFetch } from "../src/native.ts";
+import { isRememberableAppScreenUrl } from "../src/url-policy.ts";
 import {
   OFFICIAL_TAKOSUMI_ORIGIN,
   newWebConnection,
@@ -261,6 +262,98 @@ test("createGuardedTauriFetch enforces maxRedirections: 0 for redirect error and
 
   await guarded("https://app.takosumi.com/");
   expect(seen[2]!.maxRedirections).toBeUndefined();
+
+  // 304 Not Modified is not a redirect and must pass even with redirect: "error".
+  const notModified = createGuardedTauriFetch(async () => new Response(null, { status: 304 }));
+  expect((await notModified("https://app.takosumi.com/", { redirect: "error" })).status).toBe(304);
+});
+
+test("subscribeWebHomeInstallHandoff discards stale getCurrent snapshot if a live event arrives first", async () => {
+  const staleUrl = "https://app.takosumi.com/install?source=stale-app";
+  const newerUrl = "https://app.takosumi.com/install?source=newer-app";
+  const currentGate = Promise.withResolvers<readonly string[]>();
+  let listener: ((urls: readonly string[]) => void) | undefined;
+  const delivered: Array<{ source?: string; fromCurrent: boolean }> = [];
+
+  const subPromise = subscribeWebHomeInstallHandoff(
+    {
+      getCurrent: () => currentGate.promise,
+      async onOpenUrl(handler) {
+        listener = handler;
+        return () => { listener = undefined; };
+      },
+    },
+    (result, meta) => {
+      delivered.push({
+        source: result.ok ? result.handoff.source : undefined,
+        fromCurrent: meta.fromCurrent,
+      });
+    },
+  );
+  // Wait a microtask so onOpenUrl is subscribed while getCurrent() is still pending.
+  await Promise.resolve();
+  listener?.([newerUrl]);
+  currentGate.resolve([staleUrl]);
+  const dispose = await subPromise;
+  dispose();
+
+  expect(delivered).toEqual([{ source: "newer-app", fromCurrent: false }]);
+});
+
+test("WebHome resume eligibility excludes one-shot /install handoff paths", () => {
+  expect(isRememberableAppScreenUrl("https://app.takosumi.com/install?source=yurucommu", "https://app.takosumi.com", true)).toBe(false);
+  expect(isRememberableAppScreenUrl("https://app.takosumi.com/install", "https://app.takosumi.com", true)).toBe(false);
+  expect(isRememberableAppScreenUrl("https://app.takosumi.com/apps/yurucommu", "https://app.takosumi.com", true)).toBe(true);
+});
+
+test("release/mobile-release-evidence.example.json stays honestly not-run and passes validator when documented placeholders are filled", async () => {
+  const validatorPath = "../../mobile-kit/scripts/mobile-release-evidence-validation.mjs";
+  const { validateMobileReleaseEvidence } = (await import(validatorPath)) as {
+    validateMobileReleaseEvidence: (input: {
+      evidence: unknown;
+      product: string;
+      productName: string;
+      bundleId: string;
+      releaseVersion: string;
+    }) => { valid: boolean; issues: unknown[] };
+  };
+  const raw = readFileSync(
+    join(import.meta.dir, "..", "release", "mobile-release-evidence.example.json"),
+    "utf8",
+  );
+  const example = JSON.parse(raw);
+  // Untouched example must fail (honestly not-run, zero digests, false review flags).
+  const initial = validateMobileReleaseEvidence({
+    evidence: example,
+    product: "takosumi",
+    productName: "Takosumi",
+    bundleId: "com.takosumi",
+    releaseVersion: "0.1.0",
+  });
+  expect(initial.valid).toBe(false);
+
+  // Filling the documented placeholders yields 0 validator failures.
+  const digest = `sha256:${"a".repeat(64)}`;
+  const filled = JSON.parse(
+    raw
+      .replaceAll('"not-run"', '"passed"')
+      .replaceAll(`"sha256:${"0".repeat(64)}"`, `"${digest}"`),
+  );
+  filled.signing.android.playAppSigning = true;
+  filled.store.appStore.listingReviewed = true;
+  filled.store.appStore.privacyNutritionReviewed = true;
+  filled.store.googlePlay.listingReviewed = true;
+  filled.store.googlePlay.dataSafetyReviewed = true;
+
+  const checked = validateMobileReleaseEvidence({
+    evidence: filled,
+    product: "takosumi",
+    productName: "Takosumi",
+    bundleId: "com.takosumi",
+    releaseVersion: "0.1.0",
+  });
+  expect(checked.issues).toEqual([]);
+  expect(checked.valid).toBe(true);
 });
 
 test("iOS App Icons are opaque RGB (colorType=2) and minimumSystemVersion is explicitly configured", () => {

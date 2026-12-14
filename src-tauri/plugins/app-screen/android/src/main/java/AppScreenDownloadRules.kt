@@ -1,6 +1,7 @@
 package com.takosumi.appscreen
 
 import android.net.Uri
+import java.io.OutputStream
 
 /** Only a Blob created by the currently committed app origin is exportable. */
 internal object AppScreenDownloadRules {
@@ -31,4 +32,28 @@ internal object AppScreenDownloadRules {
     }
 
     fun selectedDocument(uri: Uri?): Boolean = uri?.scheme == "content" && !uri.authority.isNullOrBlank()
+
+    /**
+     * Writes [data] to [stream] and reports success only after flush and close
+     * both succeed without cancellation or exception.
+     */
+    fun writeExportStream(stream: OutputStream?, data: ByteArray, canceled: () -> Boolean): Boolean {
+        if (stream == null) return false
+        var completed = false
+        try {
+            stream.use { output ->
+                var offset = 0
+                while (offset < data.size && !canceled()) {
+                    val count = minOf(32 * 1024, data.size - offset)
+                    output.write(data, offset, count)
+                    offset += count
+                }
+                output.flush()
+                completed = offset == data.size && !canceled()
+            }
+            return completed
+        } catch (_: Exception) {
+            return false
+        }
+    }
 }

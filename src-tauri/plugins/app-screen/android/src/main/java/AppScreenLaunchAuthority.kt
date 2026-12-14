@@ -22,6 +22,9 @@ internal class AppScreenLaunchAuthority<T : Any>(private val now: () -> Long) {
 
     fun isRetired(profile: String): Boolean = profile in retired
 
+    fun profilesForScope(scope: String): Set<String> =
+        scopes.filterValues { it == scope }.keys.toSet()
+
     fun authorize(profile: String, scope: String, key: String, request: T, liveMatches: Boolean?): Boolean {
         if (isRetired(profile) || scopes[profile] != scope) return false
         val permit = permits[key]?.takeIf { it.profile == profile && it.request == request }

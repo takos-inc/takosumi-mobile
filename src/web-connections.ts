@@ -2,6 +2,7 @@ import {
   parseTakosumiInstallHandoffUrl,
   type TakosumiInstallHandoff,
 } from "@takosjp/mobile-kit";
+import { hasValidInstallHandoffBytes } from "./install-handoff.ts";
 
 /** Shell preferences only. Web sessions remain in the engine's cookie store. */
 export interface WebConnection {
@@ -204,7 +205,12 @@ export function webHomeInstallRequest(
     throw new Error("インストール要求のURLを確認できませんでした。");
   }
   const verified = parseTakosumiInstallHandoffUrl(candidateUrl);
-  if (!verified || verified.targetHostUrl !== checked.origin || verified.installPath !== handoff.installPath) {
+  if (
+    !verified ||
+    verified.targetHostUrl !== checked.origin ||
+    verified.installPath !== handoff.installPath ||
+    !hasValidInstallHandoffBytes(verified, candidateUrl)
+  ) {
     throw new Error("インストール要求のURLを確認できませんでした。");
   }
   return {

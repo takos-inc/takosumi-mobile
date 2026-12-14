@@ -74,6 +74,11 @@ pub(crate) async fn open_web<R: Runtime>(
 }
 
 #[command]
+pub(crate) async fn show_shell<R: Runtime>(app: AppHandle<R>) -> Result<()> {
+    app.app_screen().show_shell()
+}
+
+#[command]
 pub(crate) async fn take_pending_action<R: Runtime>(
     app: AppHandle<R>,
 ) -> Result<PendingActionResponse> {

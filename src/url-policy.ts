@@ -334,7 +334,7 @@ export function isRememberableAppScreenUrl(
     return false;
   }
   if ((!webHome && url.origin !== appOrigin) || !isLaunchableAppScreenUrl(rawUrl)) return false;
-  if (webHome && ACCOUNTS_SIGN_IN_PATHS.has(url.pathname)) return false;
+  if (webHome && (ACCOUNTS_SIGN_IN_PATHS.has(url.pathname) || url.pathname === "/install")) return false;
   if (/\s/u.test(rawUrl)) return false;
   const query = rawUrl.includes("?") ? rawUrl.slice(rawUrl.indexOf("?") + 1) : "";
   for (const pair of query.split("&")) {

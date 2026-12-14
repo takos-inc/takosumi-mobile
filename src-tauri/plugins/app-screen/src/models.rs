@@ -227,17 +227,22 @@ fn is_lower_hex_digest(raw: &str) -> bool {
     raw.len() == 64 && raw.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-/// Retire one Android app-home browsing identity without deleting its cookies.
+/// Retire Android app-home browsing identities without deleting their cookies.
+/// When `profile` is omitted, every isolated app-home profile owned by `scope`
+/// in this process is retired (including profiles opened before a WebView reload).
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RetireAppHomeProfileRequest {
-    pub profile: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
     pub scope: String,
 }
 
 impl RetireAppHomeProfileRequest {
     pub fn validate(&self) -> crate::Result<()> {
-        if !is_isolated_profile(&self.profile) || !is_lower_hex_digest(&self.scope) {
+        if self.profile.as_deref().is_some_and(|p| !is_isolated_profile(p))
+            || !is_lower_hex_digest(&self.scope)
+        {
             return Err(crate::Error::InvalidRequest("An isolated app-home profile and scope are required."));
         }
         Ok(())
@@ -1252,5 +1257,35 @@ mod tests {
         assert!(web("https://a.example/").validate().is_ok());
         assert!(web("http://a.example/").validate().is_err());
         assert!(web("https://ipc.localhost/").validate().is_err());
+    }
+
+    #[test]
+    fn retire_app_home_profile_accepts_specific_profile_or_scope_wide_retirement() {
+        let scope = "a".repeat(64);
+        let profile = "11111111-1111-4111-8111-111111111111".to_string();
+        assert!(RetireAppHomeProfileRequest {
+            profile: Some(profile.clone()),
+            scope: scope.clone(),
+        }
+        .validate()
+        .is_ok());
+        assert!(RetireAppHomeProfileRequest {
+            profile: None,
+            scope: scope.clone(),
+        }
+        .validate()
+        .is_ok());
+        assert!(RetireAppHomeProfileRequest {
+            profile: Some("shared".into()),
+            scope: scope.clone(),
+        }
+        .validate()
+        .is_err());
+        assert!(RetireAppHomeProfileRequest {
+            profile: None,
+            scope: "not-a-digest".into(),
+        }
+        .validate()
+        .is_err());
     }
 }

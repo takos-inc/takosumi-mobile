@@ -7,6 +7,7 @@ permissions = [
   "allow-open-client",
   "allow-open-browser-view",
   "allow-open-web",
+  "allow-show-shell",
   "allow-take-pending-action",
   "allow-register-listener",
 ]

@@ -80,7 +80,12 @@ if (!web) {
     }).catch(() => { /* Unsupported engines must not advertise data deletion. */ });
     void subscribeWebHomeInstallHandoff(
       { getCurrent, onOpenUrl },
-      (result) => setPendingInstallHandoff(result),
+      (result, meta) => {
+        setPendingInstallHandoff(result);
+        if (!meta.fromCurrent && (os === "ios" || os === "android")) {
+          void invoke("plugin:app-screen|show_shell").catch(() => undefined);
+        }
+      },
       { isPending: () => pendingInstallHandoff() !== undefined },
     );
   }
@@ -90,7 +95,9 @@ if (!web) {
     recover={canRecover() ? (connection, ticket) => recoverWebProfile(connection, ticket, invoke) : undefined}
     permissionPrompts={permissionPrompts()}
     installHandoff={pendingInstallHandoff()}
-    dismissInstallHandoff={() => setPendingInstallHandoff(undefined)}
+    dismissInstallHandoff={(expected) =>
+      setPendingInstallHandoff((current) => (!expected || current === expected ? undefined : current))
+    }
     open={async (connection, installHandoff) => {
     if (isTauri()) {
       await openWebConnection(connection, invoke, installHandoff);

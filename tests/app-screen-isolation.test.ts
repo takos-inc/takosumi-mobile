@@ -107,6 +107,7 @@ test("the app-screen plugin's commands are granted to the shell's capability onl
     "open_client",
     "open_browser_view",
     "open_web",
+    "show_shell",
     "take_pending_action",
     "register_listener",
   ]) {

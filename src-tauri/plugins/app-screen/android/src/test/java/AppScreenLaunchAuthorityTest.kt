@@ -1,5 +1,6 @@
 package com.takosumi.appscreen
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -37,5 +38,16 @@ class AppScreenLaunchAuthorityTest {
         assertTrue(authority.allow("profile", "work", "key", "request"))
         assertTrue(authority.retire("profile", "work", liveProfile = true))
         assertFalse(authority.authorize("profile", "work", "key", "request", liveMatches = true))
+    }
+
+    @Test
+    fun profilesForScopeListsEveryProfileOwnedByThatScopeOnly() {
+        val authority = AppScreenLaunchAuthority<String> { 1 }
+        assertTrue(authority.allow("p1", "work", "k1", "r1"))
+        assertTrue(authority.allow("p2", "work", "k2", "r2"))
+        assertTrue(authority.allow("p3", "personal", "k3", "r3"))
+        assertEquals(setOf("p1", "p2"), authority.profilesForScope("work"))
+        assertEquals(setOf("p3"), authority.profilesForScope("personal"))
+        assertEquals(emptySet<String>(), authority.profilesForScope("unknown"))
     }
 }

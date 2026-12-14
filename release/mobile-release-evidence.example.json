@@ -35,14 +35,28 @@
       "result": "not-run",
       "capturedAt": "2026-01-01T00:00:00.000Z",
       "evidenceRef": "private:replace-with-ios-native-security-evidence-ref",
-      "cases": []
+      "cases": [
+        "first_store",
+        "cold_restart",
+        "unlock_cancel",
+        "biometric_change",
+        "app_upgrade",
+        "legacy_migration"
+      ]
     },
     "android": {
       "status": "not-run",
       "result": "not-run",
       "capturedAt": "2026-01-01T00:00:00.000Z",
       "evidenceRef": "private:replace-with-android-native-security-evidence-ref",
-      "cases": []
+      "cases": [
+        "first_store",
+        "cold_restart",
+        "unlock_cancel",
+        "biometric_change",
+        "app_upgrade",
+        "legacy_migration"
+      ]
     }
   },
   "mobileOidc": {
@@ -51,21 +65,32 @@
       "result": "not-run",
       "capturedAt": "2026-01-01T00:00:00.000Z",
       "evidenceRef": "private:replace-with-oidc-code-exchange-evidence-ref",
-      "cases": []
+      "cases": [
+        "authorization_code_pkce",
+        "refresh_rotation"
+      ]
     },
     "firstUserProvision": {
       "status": "not-run",
       "result": "not-run",
       "capturedAt": "2026-01-01T00:00:00.000Z",
       "evidenceRef": "private:replace-with-oidc-first-user-evidence-ref",
-      "cases": []
+      "cases": [
+        "new_account",
+        "repeat_sign_in"
+      ]
     },
     "scopedApi": {
       "status": "not-run",
       "result": "not-run",
       "capturedAt": "2026-01-01T00:00:00.000Z",
       "evidenceRef": "private:replace-with-oidc-scoped-api-evidence-ref",
-      "cases": []
+      "cases": [
+        "auth_me",
+        "allowed_scope",
+        "denied_scope",
+        "wrong_audience_rejected"
+      ]
     }
   },
   "remotePush": {
@@ -80,14 +105,26 @@
       "result": "not-run",
       "capturedAt": "2026-01-01T00:00:00.000Z",
       "evidenceRef": "private:replace-with-ios-remote-push-evidence-ref",
-      "cases": []
+      "cases": [
+        "foreground",
+        "background",
+        "terminated",
+        "tap",
+        "token_rotation"
+      ]
     },
     "android": {
       "status": "not-run",
       "result": "not-run",
       "capturedAt": "2026-01-01T00:00:00.000Z",
       "evidenceRef": "private:replace-with-android-remote-push-evidence-ref",
-      "cases": []
+      "cases": [
+        "foreground",
+        "background",
+        "terminated",
+        "tap",
+        "token_rotation"
+      ]
     }
   },
   "store": {
@@ -97,7 +134,14 @@
       "uploadedBuildRef": "private:replace-with-app-store-build-ref",
       "listingReviewed": false,
       "privacyNutritionReviewed": false,
-      "screenshots": []
+      "screenshots": [
+        {
+          "locale": "ja-JP",
+          "device": "iPhone 6.7-inch",
+          "evidenceRef": "private:replace-with-app-store-screenshot-ref",
+          "sha256": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ]
     },
     "googlePlay": {
       "status": "not-run",
@@ -105,7 +149,14 @@
       "uploadedArtifactRef": "private:replace-with-google-play-artifact-ref",
       "listingReviewed": false,
       "dataSafetyReviewed": false,
-      "screenshots": []
+      "screenshots": [
+        {
+          "locale": "ja-JP",
+          "device": "Phone",
+          "evidenceRef": "private:replace-with-google-play-screenshot-ref",
+          "sha256": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ]
     }
   },
   "deviceSmoke": [

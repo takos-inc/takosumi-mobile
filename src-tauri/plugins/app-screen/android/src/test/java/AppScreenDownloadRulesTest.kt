@@ -33,4 +33,20 @@ class AppScreenDownloadRulesTest {
         assertTrue(AppScreenDownloadRules.selectedDocument(Uri.parse("content://documents.example/file")))
         assertFalse(AppScreenDownloadRules.selectedDocument(Uri.parse("file:///private/file")))
     }
+
+    @Test fun writeExportStreamFailsWhenDestinationThrowsOnClose() {
+        val payload = "hello-export".toByteArray()
+        val okBuffer = java.io.ByteArrayOutputStream()
+        assertTrue(AppScreenDownloadRules.writeExportStream(okBuffer, payload) { false })
+        assertArrayEquals(payload, okBuffer.toByteArray())
+
+        val throwingOnClose = object : java.io.ByteArrayOutputStream() {
+            override fun close() {
+                throw java.io.IOException("disk full on commit")
+            }
+        }
+        assertFalse(AppScreenDownloadRules.writeExportStream(throwingOnClose, payload) { false })
+        assertFalse(AppScreenDownloadRules.writeExportStream(null, payload) { false })
+        assertFalse(AppScreenDownloadRules.writeExportStream(java.io.ByteArrayOutputStream(), payload) { true })
+    }
 }

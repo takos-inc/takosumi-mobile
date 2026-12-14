@@ -1,6 +1,7 @@
 package com.takosumi.appscreen
 
 import android.app.Activity
+import android.content.Intent
 import android.graphics.Color
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
@@ -121,7 +122,7 @@ class AppScreenPlugin(private val activity: Activity) : Plugin(activity) {
 
     @InvokeArg
     class RetireAppHomeProfileArgs {
-        var profile: String = ""
+        var profile: String? = null
         var scope: String = ""
     }
 
@@ -129,7 +130,7 @@ class AppScreenPlugin(private val activity: Activity) : Plugin(activity) {
     fun retireAppHomeProfile(invoke: Invoke) {
         val args = invoke.parseArgs(RetireAppHomeProfileArgs::class.java)
         activity.runOnUiThread {
-            if (AppScreenLaunch.retireIsolatedAppProfile(args.profile, args.scope)) {
+            if (AppScreenLaunch.retireIsolatedAppProfile(args.profile?.ifEmpty { null }, args.scope)) {
                 invoke.resolve(JSObject().apply { put("retired", true) })
             } else {
                 invoke.reject("This isolated app session does not match the requested scope.")
@@ -198,6 +199,21 @@ class AppScreenPlugin(private val activity: Activity) : Plugin(activity) {
             invoke.resolve(JSObject().apply { put("result", BrowserView.BROWSER) })
         } catch (_: Exception) {
             invoke.reject("No browser can open this page.")
+        }
+    }
+
+    /** Bring the Tauri shell activity forward without closing live screens. */
+    @Command
+    fun showShell(invoke: Invoke) {
+        activity.runOnUiThread {
+            try {
+                activity.packageManager.getLaunchIntentForPackage(activity.packageName)?.apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                }?.let { activity.startActivity(it) }
+            } catch (_: Exception) {
+                // Best-effort shell foregrounding.
+            }
+            invoke.resolve()
         }
     }
 

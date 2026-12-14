@@ -81,6 +81,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             commands::open_client,
             commands::open_browser_view,
             commands::open_web,
+            commands::show_shell,
             commands::take_pending_action
         ])
         .setup(|app, api| {

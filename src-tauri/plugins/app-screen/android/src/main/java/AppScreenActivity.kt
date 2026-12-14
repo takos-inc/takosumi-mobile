@@ -276,7 +276,22 @@ class AppScreenActivity : AppCompatActivity() {
         val restored = savedInstanceState?.takeIf {
             !request.webHome || (profileGeneration >= 0L && it.getLong(STATE_GENERATION, 0L) == profileGeneration)
         }?.getString(STATE_URL)?.let { restorable(it) }
-        show(target = restored ?: startUrl(), keepLivePage = keepsLivePage(request))
+        val oneShotInstall = request.webHome && !ScreenRequest.isWebHomeUrl(request.url)
+        val initialTarget = if (savedInstanceState == null && oneShotInstall) {
+            startUrl()
+        } else {
+            if (oneShotInstall) {
+                request = request.copy(url = request.webHomeRootUrl() ?: request.url, resume = true)
+                setIntent(AppScreenLaunch.documentIntent(this, request))
+            }
+            restored ?: startUrl()
+        }
+        val keep = if (savedInstanceState == null && oneShotInstall) false else keepsLivePage(request)
+        if (savedInstanceState == null && oneShotInstall) {
+            request = request.copy(url = request.webHomeRootUrl() ?: request.url, resume = true)
+            setIntent(AppScreenLaunch.documentIntent(this, request))
+        }
+        show(target = initialTarget, keepLivePage = keep)
         applyTaskDescription()
         container.post { reportOpened() }
     }
@@ -287,11 +302,17 @@ class AppScreenActivity : AppCompatActivity() {
         val parsed = AppScreenLaunch.parse(this, intent) ?: return
         if (parsed.key != request.key || parsed.popup || parsed.profile != request.profile) return
         mediaConsent.cancel()
-        setIntent(intent)
         val keep = keepsLivePage(parsed)
         if (!keep) fileSelection.cancel()
         request = parsed
-        show(target = startUrl(), keepLivePage = keep)
+        val nextTarget = startUrl()
+        if (request.webHome && !ScreenRequest.isWebHomeUrl(request.url)) {
+            request = request.copy(url = request.webHomeRootUrl() ?: request.url, resume = true)
+            setIntent(AppScreenLaunch.documentIntent(this, request))
+        } else {
+            setIntent(intent)
+        }
+        show(target = nextTarget, keepLivePage = keep)
         applyTaskDescription()
         reportOpened()
     }
@@ -896,19 +917,14 @@ class AppScreenActivity : AppCompatActivity() {
         if (!exportContextMatches(transfer)) return failBlobExport(transfer)
         transfer.writing = true
         Thread {
-            var written = false
-            try {
-                contentResolver.openOutputStream(uri, "w")?.use { output ->
-                    var offset = 0
-                    while (offset < data.size && !transfer.canceled.get()) {
-                        val count = minOf(32 * 1024, data.size - offset)
-                        output.write(data, offset, count)
-                        offset += count
-                    }
-                    output.flush()
-                    written = offset == data.size && !transfer.canceled.get()
-                }
-            } catch (_: Exception) { /* The owned partial document is removed below. */ }
+            val written = try {
+                AppScreenDownloadRules.writeExportStream(
+                    contentResolver.openOutputStream(uri, "w"),
+                    data,
+                ) { transfer.canceled.get() }
+            } catch (_: Exception) {
+                false /* The owned partial document is removed below. */
+            }
             if (!written || transfer.canceled.get()) deleteExportDocument(uri)
             runOnUiThread {
                 if (blobExport === transfer) {

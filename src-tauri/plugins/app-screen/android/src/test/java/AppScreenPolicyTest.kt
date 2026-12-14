@@ -195,6 +195,44 @@ class AppScreenPolicyTest {
     }
 
     @Test
+    fun scopeWideRetirementFencesEveryIsolatedAppProfileForThatScopeAfterClientSwitch() {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val scope = "d".repeat(64)
+        val otherScope = "e".repeat(64)
+        val profileA = "aaaa1111-1111-4111-8111-111111111111"
+        val profileB = "bbbb2222-2222-4222-8222-222222222222"
+        val otherProfile = "cccc3333-3333-4333-8333-333333333333"
+        val appA = ScreenRequest("app-home:$profileA:${"1".repeat(64)}", "https://app.example/", "AppA", profile = profileA, scope = scope)
+        val appB = ScreenRequest("app-home:$profileB:${"2".repeat(64)}", "https://app.example/", "AppB", profile = profileB, scope = scope)
+        val otherApp = ScreenRequest("app-home:$otherProfile:${"3".repeat(64)}", "https://app.example/", "Other", profile = otherProfile, scope = otherScope)
+        assertTrue(AppScreenLaunch.allowInProcessLaunch(appA))
+        assertTrue(AppScreenLaunch.allowInProcessLaunch(appB))
+        assertTrue(AppScreenLaunch.allowInProcessLaunch(otherApp))
+        // After switching clients, the shell retires by scope alone (profile == null).
+        assertEquals(true, AppScreenLaunch.retireIsolatedAppProfile(null, scope))
+        assertEquals(true, AppScreenLaunch.isRetiredIsolatedAppProfile(profileA))
+        assertEquals(true, AppScreenLaunch.isRetiredIsolatedAppProfile(profileB))
+        assertEquals(false, AppScreenLaunch.isRetiredIsolatedAppProfile(otherProfile))
+        assertEquals(null, AppScreenLaunch.parse(context, AppScreenLaunch.documentIntent(context, appA)))
+        assertEquals(null, AppScreenLaunch.parse(context, AppScreenLaunch.documentIntent(context, appB)))
+        assertEquals(otherApp, AppScreenLaunch.parse(context, AppScreenLaunch.documentIntent(context, otherApp)))
+        assertEquals(false, AppScreenLaunch.retireIsolatedAppProfile(null, "not-a-scope"))
+
+        // Retiring a replacement profile for a scope also retires any older surviving profile for that same scope.
+        val scope2 = "f".repeat(64)
+        val preReload = "dddd4444-4444-4444-8444-444444444444"
+        val postReload = "eeee5555-5555-4555-8555-555555555555"
+        val appOld = ScreenRequest("app-home:$preReload:${"4".repeat(64)}", "https://app.example/", "Old", profile = preReload, scope = scope2)
+        val appNew = ScreenRequest("app-home:$postReload:${"5".repeat(64)}", "https://app.example/", "New", profile = postReload, scope = scope2)
+        assertTrue(AppScreenLaunch.allowInProcessLaunch(appOld))
+        assertTrue(AppScreenLaunch.allowInProcessLaunch(appNew))
+        assertEquals(true, AppScreenLaunch.retireIsolatedAppProfile(postReload, scope2))
+        assertEquals(true, AppScreenLaunch.isRetiredIsolatedAppProfile(preReload))
+        assertEquals(true, AppScreenLaunch.isRetiredIsolatedAppProfile(postReload))
+        assertEquals(false, AppScreenLaunch.isRetiredIsolatedAppProfile(otherProfile))
+    }
+
+    @Test
     fun webHomeKeepsWebNavigationAndSurvivesTaskRestoration() {
         val home = ScreenRequest("web-home:https://sumi.example", "https://sumi.example/", "Sumi", webHome = true)
         assertEquals(null, home.origins)

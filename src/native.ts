@@ -106,7 +106,8 @@ export function createGuardedTauriFetch(
       return await baseFetch(input, init);
     }
     const response = await baseFetch(input, { ...init, maxRedirections: 0 });
-    if (redirect === "error" && response.status >= 300 && response.status < 400) {
+    if (redirect === "error" && (response.status === 301 || response.status === 302 ||
+      response.status === 303 || response.status === 307 || response.status === 308)) {
       throw new TypeError("Unexpected redirect response.");
     }
     return response;

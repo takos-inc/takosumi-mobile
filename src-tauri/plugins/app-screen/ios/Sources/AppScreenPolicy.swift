@@ -576,7 +576,9 @@ enum AppScreenPolicy {
         if !rawUrl.lowercased().hasPrefix("https://") { return false }
         if rawUrl.contains(where: { $0.isWhitespace }) { return false }
         if webHome {
-            guard let path = encodedPath(rawUrl), !accountsSignInPaths.contains(path) else { return false }
+            guard let path = encodedPath(rawUrl),
+                  !accountsSignInPaths.contains(path),
+                  path != "/install" else { return false }
         }
         guard let origin = origin(of: rawUrl), webHome || origin == appOrigin,
               let host = URL(string: rawUrl)?.host, !isShellHost(host) else {

@@ -1015,6 +1015,10 @@ final class AppScreenCoordinator {
         return session
     }
 
+    func showShell() {
+        screen?.dismissToShell()
+    }
+
     func remove(_ key: String) {
         guard let session = sessions.removeValue(forKey: key) else { return }
         order.removeAll { $0 == key }
@@ -1585,6 +1589,10 @@ final class AppScreenViewController: UIViewController {
     }
 
     /// Back to the Takosumi home; the page stays alive for the next switch.
+    func dismissToShell() {
+        switchApps()
+    }
+
     private func switchApps() {
         removePopupChain()
         presentingViewController?.dismiss(animated: true)

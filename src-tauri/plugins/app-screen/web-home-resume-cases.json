@@ -8,6 +8,8 @@
     { "url": "https://accounts.example/oauth/authorize?client_id=fixture&state=s", "remember": false },
     { "url": "https://sumi.example/sign-in", "remember": false },
     { "url": "https://sumi.example/sign-in/callback?state=s", "remember": false },
+    { "url": "https://sumi.example/install", "remember": false },
+    { "url": "https://sumi.example/install?source=yurucommu", "remember": false },
     { "url": "https://office.example/x?code=fixture-secret", "remember": false },
     { "url": "https://sumi.example/sign-in/callback?state=s&code=fixture-secret", "remember": false },
     { "url": "https://office.example/x?ID%5FToken=fixture-secret", "remember": false },

@@ -32,7 +32,7 @@ export function WebHome(props: {
   readonly recover?: (connection: WebConnection, ticket: BrowserRecoveryRequired) => Promise<void>;
   readonly permissionPrompts?: WebPermissionPrompts;
   readonly installHandoff?: ParsedInstallHandoffDeepLink;
-  readonly dismissInstallHandoff?: () => void;
+  readonly dismissInstallHandoff?: (expected?: ParsedInstallHandoffDeepLink) => void;
   readonly storage?: Pick<Storage, "getItem" | "setItem">;
   readonly allowLegacyMobile?: boolean;
   readonly appHomeHref?: string;
@@ -198,12 +198,20 @@ export function WebHome(props: {
     }
   }
 
-  async function openInstallHandoff(connection: WebConnection, handoff: TakosumiInstallHandoff) {
+  async function openInstallHandoff(
+    connection: WebConnection,
+    handoff: TakosumiInstallHandoff,
+    expected?: ParsedInstallHandoffDeepLink,
+  ) {
     const opened = await open(connection, handoff);
-    if (opened) props.dismissInstallHandoff?.();
+    if (opened) props.dismissInstallHandoff?.(expected);
   }
 
-  function addAndOpenInstallHandoff(origin: string, handoff: TakosumiInstallHandoff) {
+  function addAndOpenInstallHandoff(
+    origin: string,
+    handoff: TakosumiInstallHandoff,
+    expected?: ParsedInstallHandoffDeepLink,
+  ) {
     if (!connectionsLoaded() || locked()) return;
     setError("");
     setRecovery(undefined);
@@ -215,7 +223,7 @@ export function WebHome(props: {
       webHomeInstallRequest(connection, handoff);
       if (save([...next, connection])) {
         if (setupDetails) setupDetails.open = false;
-        void openInstallHandoff(connection, handoff);
+        void openInstallHandoff(connection, handoff, expected);
       }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "接続先を確認してください。");
@@ -365,7 +373,7 @@ export function WebHome(props: {
               </p>
               <div class="web-handoff-actions">
                 <button type="button" class="web-secondary" disabled={locked()}
-                  onClick={() => props.dismissInstallHandoff?.()}>
+                  onClick={() => props.dismissInstallHandoff?.(incoming())}>
                   閉じる
                 </button>
               </div>
@@ -494,19 +502,19 @@ export function WebHome(props: {
                 <div class="web-handoff-actions">
                   <Show when={hostCheck().ok && selectedConnection()}>{(target) => (
                     <button type="button" class="web-primary" disabled={locked()}
-                      onClick={() => void openInstallHandoff(target(), handoff())}>
+                      onClick={() => void openInstallHandoff(target(), handoff(), incoming())}>
                       {opening() === connectionKey(target()) ? "開いています…" : "インストール画面を開く"}
                     </button>
                   )}</Show>
                   <Show when={hostCheck().ok && !matching().length && createOrigin() &&
                     connectionsLoaded() && connections().length < 32}>
                     <button type="button" class="web-primary" disabled={locked()}
-                      onClick={() => addAndOpenInstallHandoff(createOrigin()!, handoff())}>
+                      onClick={() => addAndOpenInstallHandoff(createOrigin()!, handoff(), incoming())}>
                       {originHost(createOrigin()!)}を追加して開く
                     </button>
                   </Show>
                   <button type="button" class="web-primary web-secondary" disabled={locked()}
-                    onClick={() => props.dismissInstallHandoff?.()}>
+                    onClick={() => props.dismissInstallHandoff?.(incoming())}>
                     キャンセル
                   </button>
                 </div>

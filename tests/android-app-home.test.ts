@@ -30,7 +30,7 @@ const nextProfile = "22222222-2222-4222-8222-222222222222";
 
 function retryFixture() {
   const dispatched: AppScreenOpenRequest[] = [];
-  const retired: { profile: string; scope: string }[] = [];
+  const retired: { readonly profile?: string; readonly scope: string }[] = [];
   const profiles = [firstProfile, nextProfile];
   const state = { openFails: true, retireFails: false };
   const appHome = androidAppHomeScreens({
@@ -110,7 +110,7 @@ test("a late launch acknowledgement cannot revive an already retired reservation
     activeScope: () => work,
     newProfile: () => profiles.shift()!,
     async retireProfile({ profile }) {
-      retiredProfiles.push(profile);
+      if (profile) retiredProfiles.push(profile);
       await retired.promise;
     },
   });
@@ -157,7 +157,7 @@ test("Android launches an authorized app in the scope's isolated WebView and ref
     },
     openExternalUrl: async () => { throw new Error("Unexpected external open"); },
   });
-  const retired: { profile: string; scope: string }[] = [];
+  const retired: { readonly profile?: string; readonly scope: string }[] = [];
   const home = androidAppHomeScreens({
     opener: native,
     activeScope: () => active,
@@ -269,4 +269,61 @@ test("app home exchanges PKCE before discovering and opening an app without forw
   } finally {
     globalThis.fetch = fetchBefore;
   }
+});
+
+test("retire falls back to scope-wide native retirement when JS reloaded without tracked profiles", async () => {
+  const retired: Array<{ readonly profile?: string; readonly scope: string }> = [];
+  const home = androidAppHomeScreens({
+    opener: createAppScreenOpener({
+      platform: "android",
+      invoke: async () => undefined as never,
+      openExternalUrl: async () => {},
+    }),
+    activeScope: () => work,
+    retireProfile: async (payload) => { retired.push(payload); },
+  });
+  await home.retire(work);
+  expect(retired).toEqual([{ scope: work }]);
+  await home.retire("not-a-digest");
+  expect(retired).toHaveLength(1);
+});
+
+test("resolvePendingAction restores original launcher entry key and rejects stale or cross-scope actions", async () => {
+  const opened: AppScreenOpenRequest[] = [];
+  let active: string | undefined = work;
+  const home = androidAppHomeScreens({
+    opener: createAppScreenOpener({
+      platform: "android",
+      invoke: async <T,>(_command: string, args?: Record<string, unknown>) => {
+        opened.push(args?.payload as AppScreenOpenRequest);
+        return undefined as T;
+      },
+      openExternalUrl: async () => {},
+    }),
+    activeScope: () => active,
+    newProfile: () => firstProfile,
+    retireProfile: async () => {},
+  });
+  await home.opener.open(sample);
+  const nativeKey = opened[0]!.key;
+  expect(nativeKey).toMatch(/^app-home:/);
+
+  // Maps the hashed native key back to the original scoped launcher entry key.
+  expect(home.resolvePendingAction({ kind: "choose", key: nativeKey, url: sample.url, reason: "change" }))
+    .toEqual({ kind: "choose", key: sample.key, url: sample.url, reason: "change" });
+
+  // Rejects actions belonging to another scope, unknown keys, or non-app-home keys.
+  active = personal;
+  expect(home.resolvePendingAction({ kind: "choose", key: nativeKey, url: sample.url, reason: "change" }))
+    .toBeUndefined();
+  active = work;
+  expect(home.resolvePendingAction({ kind: "choose", key: sample.key, url: sample.url, reason: "change" }))
+    .toBeUndefined();
+  expect(home.resolvePendingAction({ kind: "choose", key: `app-home:${nextProfile}:${"0".repeat(64)}`, url: sample.url, reason: "change" }))
+    .toBeUndefined();
+
+  // Retiring the scope invalidates all previous native key bindings.
+  await home.retire(work);
+  expect(home.resolvePendingAction({ kind: "choose", key: nativeKey, url: sample.url, reason: "change" }))
+    .toBeUndefined();
 });

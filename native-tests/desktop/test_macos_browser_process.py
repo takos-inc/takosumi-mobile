@@ -1218,6 +1218,30 @@ sampler.capture_state({'pid':12},Path(sys.argv[2]))
                         observer.attach(process)
                     connection.assert_not_called()
 
+    def test_mac_observer_marker_deadlines_cover_sequential_macos_opens(self):
+        with tempfile.TemporaryDirectory(prefix="m3-marker-wait-") as directory:
+            data = Path(directory)
+            observer = runner.MacObserver(data, "photopea", "restart", mock.Mock(), self.browser_image, self.guard_image)
+            seen = []
+            with mock.patch.object(runner.Observer, "marker", side_effect=lambda name, wait=runner.MARKER_WAIT: (seen.append((name, wait)), {"ok": True})[1]):
+                for name in (
+                    "app-browser-process-open.json",
+                    "app-browser-process-restart-open.json",
+                    "app-browser-process-reset-open.json",
+                    "app-browser-process.json",
+                    "app-browser-process-cancelled.json",
+                    "app-browser-process-partial.json",
+                ):
+                    observer.marker(name)
+            self.assertEqual(seen, [
+                ("app-browser-process-open.json", 150),
+                ("app-browser-process-restart-open.json", 150),
+                ("app-browser-process-reset-open.json", 150),
+                ("app-browser-process.json", 75),
+                ("app-browser-process-cancelled.json", 75),
+                ("app-browser-process-partial.json", runner.MARKER_WAIT),
+            ])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -156,6 +156,16 @@ final class AppScreenPlugin: Plugin {
         }
     }
 
+    /// Bring the Tauri shell back to the front without closing any live screen
+    /// session (used when a warm `/install` Universal Link arrives while a
+    /// full-screen WebHome view is presented).
+    @objc func showShell(_ invoke: Invoke) {
+        DispatchQueue.main.async {
+            AppScreenCoordinator.shared.showShell()
+            invoke.resolve()
+        }
+    }
+
     /// The action an app screen's bar left for the shell, once.
     @objc func takePendingAction(_ invoke: Invoke) {
         // The bar writes the action on the main thread; take it there too.

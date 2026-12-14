@@ -183,22 +183,30 @@ function startTakosumiMobile(appHome: boolean) {
   const baseBridge = appHome ? androidAppHomeBridge(bridge) : bridge;
   const baseOpener = createProductAppScreenOpener(baseBridge);
   const [context, setContext] = createSignal<OpenContext>();
+  const platform = productPlatform();
+  const retireNativeAppHomeProfile = async (payload: {
+    readonly profile?: string;
+    readonly scope: string;
+  }) => {
+    const result = await invoke<{ retired?: boolean }>("plugin:app-screen|retire_app_home_profile", { payload });
+    if (result.retired !== true) throw new Error("ログイン中のアプリを閉じられませんでした。");
+  };
   const appHomeScreens = appHome ? androidAppHomeScreens({
     opener: baseOpener,
     activeScope: () => context()?.scope,
-    async retireProfile(payload) {
-      const result = await invoke<{ retired?: boolean }>("plugin:app-screen|retire_app_home_profile", { payload });
-      if (result.retired !== true) throw new Error("ログイン中のアプリを閉じられませんでした。");
-    },
+    retireProfile: retireNativeAppHomeProfile,
   }) : undefined;
   const opener = appHomeScreens?.opener ?? baseOpener;
-  const retireAppHomeAccount = appHomeScreens ? async (account: { hostUrl: string; accountId?: string }) => {
+  const retireAppHomeAccount = platform === "android" ? async (account: { hostUrl: string; accountId?: string }) => {
     if (!account.accountId) return;
     const scope = await openScope(new URL(account.hostUrl).origin, account.accountId);
     if (context()?.scope === scope) setContext(undefined);
-    await appHomeScreens.retire(scope);
+    if (appHomeScreens) {
+      await appHomeScreens.retire(scope);
+    } else {
+      await retireNativeAppHomeProfile({ scope });
+    }
   } : undefined;
-  const platform = productPlatform();
   const openWeb = (url: string) => opener.openWeb(url);
   const openStore = createProductStoreOpener(baseBridge);
   const launcher = createLauncherController({
@@ -272,13 +280,22 @@ function startTakosumiMobile(appHome: boolean) {
     void opener
       .takePendingAction()
       .then((action) => {
-        if (action) setPendingAction(action);
+        if (!action) return;
+        const resolved = appHomeScreens
+          ? appHomeScreens.resolvePendingAction(action)
+          : action.key.startsWith("app-home:")
+            ? undefined
+            : action;
+        if (resolved) setPendingAction(resolved);
       })
       .catch(() => undefined);
   };
   void opener.onActionPending(takeAction).catch(() => undefined);
   takeAction();
-  const pushNative = appHome ? undefined : createProductPushNative();
+  // Keep the native push adapter available in app-home too so sign-out cleanup
+  // and startup reconciliation always remove retired push subscriptions; only
+  // notification UI and tap navigation stay disabled in app-home.
+  const pushNative = createProductPushNative();
   // Signing out of an instance removes its pusher and relay subscription
   // while the session it had can still authenticate.
   const nativeBridge = withAccountRemovalHook(
@@ -306,7 +323,7 @@ function startTakosumiMobile(appHome: boolean) {
     undefined,
     retireAppHomeAccount,
   );
-  const push = createNotificationWiring(pushNative, nativeBridge);
+  const push = createNotificationWiring(pushNative, nativeBridge, { listenReceived: !appHome });
   const render = () =>
     renderShell({
       nativeBridge,
@@ -340,28 +357,36 @@ function startTakosumiMobile(appHome: boolean) {
   };
   void (async () => {
     // Cold start: the tap that launched the app is waiting natively.
-    await takeTap(await pushNative?.takePendingTap().catch(() => undefined)).catch(() => false);
+    if (!appHome) {
+      await takeTap(await pushNative?.takePendingTap().catch(() => undefined)).catch(() => false);
+    }
     render();
     if (!pushNative) return;
-    await pushNative
-      .onTap(() => {
-        void pushNative
-          .takePendingTap()
-          .then(takeTap)
-          .then((switched) => {
-            if (switched) render();
-          })
-          .catch((error) => console.warn(mobileErrorMessage(error, "通知を開けませんでした。")));
-      })
-      .catch(() => undefined);
-    await pushNative.onTokenRefresh((token) => void push.manager.tokenRefreshed(token)).catch(() => undefined);
+    if (!appHome) {
+      await pushNative
+        .onTap(() => {
+          void pushNative
+            .takePendingTap()
+            .then(takeTap)
+            .then((switched) => {
+              if (switched) render();
+            })
+            .catch((error) => console.warn(mobileErrorMessage(error, "通知を開けませんでした。")));
+        })
+        .catch(() => undefined);
+      await pushNative.onTokenRefresh((token) => void push.manager.tokenRefreshed(token)).catch(() => undefined);
+    }
     // Subscriptions of accounts that are gone, orphaned keys, failed deletions.
     const accounts = await loadMobileAccounts({ adapter: productAdapter, nativeBridge }).catch(() => undefined);
     if (accounts) await push.manager.reconcile(accounts.accounts).catch(() => undefined);
   })();
 }
 
-function createNotificationWiring(native: PushNative | undefined, nativeBridge: NativeBridge): NotificationWiring {
+function createNotificationWiring(
+  native: PushNative | undefined,
+  nativeBridge: NativeBridge,
+  options: { readonly listenReceived?: boolean } = {},
+): NotificationWiring {
   const env = import.meta.env as Record<string, string | undefined>;
   const manager = createPushManager({
     native,
@@ -374,11 +399,13 @@ function createNotificationWiring(native: PushNative | undefined, nativeBridge: 
     lang: () => deviceLanguage(typeof navigator === "undefined" ? undefined : navigator.language),
   });
   const receivedHandlers = new Set<(event: NotificationReceived) => void>();
-  void native
-    ?.onReceived((event) => {
-      for (const handler of receivedHandlers) handler(event);
-    })
-    .catch(() => undefined);
+  if (options.listenReceived !== false) {
+    void native
+      ?.onReceived((event) => {
+        for (const handler of receivedHandlers) handler(event);
+      })
+      .catch(() => undefined);
+  }
   return {
     manager,
     pending: createPendingNotification(),

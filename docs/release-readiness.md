@@ -17,15 +17,20 @@ Operator checklist for shipping `com.takosumi` (Takosumi App) to Apple App Store
 ## 2. Android App Links — `TAKOSUMI_ANDROID_APP_LINKS`
 
 - **Signing Fingerprint / 署名フィンガープリント**: Enable **Play App Signing** in Google Play Console and copy the SHA-256 certificate fingerprint(s) (Play App Signing key + any internal/debug verification key if needed on staging).
-- **Server Asset Links / サーバー側設定**: Set `TAKOSUMI_ANDROID_APP_LINKS="com.takosumi=<SHA256_FINGERPRINT>"` on the `app.takosumi.com` Takosumi deployment so `https://app.takosumi.com/.well-known/assetlinks.json` authorizes `delegate_permission/common.handle_all_urls` for `com.takosumi`.
+- **Server Asset Links / サーバー側設定**: Set `TAKOSUMI_ANDROID_APP_LINKS` on the `app.takosumi.com` Takosumi deployment as a JSON array matching `deploy/platform/app-links.ts`:
+  ```json
+  [{"packageName":"com.takosumi","sha256CertFingerprints":["<SHA256_FINGERPRINT>"]}]
+  ```
+  so `https://app.takosumi.com/.well-known/assetlinks.json` serves `delegate_permission/common.handle_all_urls` for `com.takosumi`.
 - **Verify / 確認**:
+  - Fetch `https://app.takosumi.com/.well-known/assetlinks.json` (`200 OK`, `application/json`, no redirect) and verify the `package_name` (`com.takosumi`) and `sha256_cert_fingerprints` match before device testing.
   - Run `env -u NODE_ENV bun run tauri:android-manifest:verify` after `bun run tauri:android:init` and `bun run tauri:android-manifest:apply` to verify `android:autoVerify="true"` on `https://app.takosumi.com/install`.
   - On a physical device, run `adb shell pm get-app-links com.takosumi` and confirm `app.takosumi.com: verified`.
 
 ## 3. Push Delivery (APNs & FCM) / プッシュ通知配信
 
 - **Relay / リレー**: Deploy `relay/` with production APNs `.p8` credentials and FCM HTTP v1 service account credentials (never stored in Git). Set `VITE_TAKOSUMI_PUSH_RELAY_ORIGIN` in the release build environment.
-- **iOS**: Enable Push Notifications capability on `com.takosumi` and sign with the `production` `aps-environment` entitlement (`--apple-environment production`). Verify foreground remote banners (`UNPushNotificationTrigger`), background, terminated, tap-to-open, and token rotation.
+- **iOS**: Enable Push Notifications capability on `com.takosumi` and initialize with `env -u NODE_ENV bun run tauri:ios:init:release` (which passes `--apple-environment production`) so the generated `.entitlements` and signed archive both carry `aps-environment = production`. Verify foreground remote banners (`UNPushNotificationTrigger`), background, terminated, tap-to-open, and token rotation.
 - **Android**: Supply release `google-services.json` locally/in CI release secret storage (never committed). Debug builds without `google-services.json` degrade safely (`push_unavailable`) without crashing. Verify foreground, background, terminated, tap-to-open, and token rotation.
 
 ## 4. Native Build, Signing & Store Requirements / ビルド・署名・ストア要件
@@ -33,7 +38,7 @@ Operator checklist for shipping `com.takosumi` (Takosumi App) to Apple App Store
 - **iOS**:
   - `src-tauri/tauri.conf.json` pins `bundle.iOS.minimumSystemVersion` (`15.4`); isolated per-connection profiles require iOS 17+.
   - All `src-tauri/icons/ios/AppIcon-*.png` assets must remain opaque RGB (`colorType=2`, zero alpha channel) to satisfy `ITMS-90717` (verified automatically by `tests/web-home-install-handoff.test.ts`).
-  - Run `bun run tauri:ios:init`, archive signed release `.xcarchive` / `.ipa`, and upload via App Store Connect / TestFlight.
+  - Run `env -u NODE_ENV bun run tauri:ios:init:release`, confirm `aps-environment` is `production` in both the generated `.entitlements` and the signed release `.xcarchive` / `.ipa`, and upload via App Store Connect / TestFlight. (Use `bun run tauri:ios:init` only for local development builds.)
 - **Android**:
   - `src-tauri/tauri.conf.json` pins `bundle.android.minSdkVersion: 28`.
   - Run `bun run tauri:android:init`, apply manifest, build signed release `.aab` with the upload keystore, and upload to Google Play Console with Play App Signing enabled.
@@ -56,7 +61,13 @@ Before promoting a release build, execute the full roundtrip on both a physical 
 
 ## 6. Release Evidence & Gate Verification / 証跡記録とゲート確認
 
-Copy `release/mobile-release-evidence.example.json` to an operator-managed `release/mobile-release-evidence.json` (or point `MOBILE_RELEASE_EVIDENCE_FILE` outside the repo), replace every `"not-run"` status and `"private:replace-with-..."` / zero SHA-256 placeholder with real public-safe references, attach the matching attestation file, and run:
+Copy `release/mobile-release-evidence.example.json` to an operator-managed `release/mobile-release-evidence.json` (or point `MOBILE_RELEASE_EVIDENCE_FILE` outside the repo). Keep every item `"not-run"` until executed on real release artifacts/devices, then update ALL required fields before running the release gates:
+
+- **Top-level**: `releaseVersion` (matching `tauri.conf.json` / `package.json` / `Cargo.toml`) and `generatedAt` (exact UTC ISO timestamp).
+- **Artifacts & screenshots**: replace every `"private:replace-with-..."` `evidenceRef` and non-zero `sha256: <64 hex>` digest (`artifacts.iosArchive`, `artifacts.androidAab`, `store.appStore.screenshots[*]`, `store.googlePlay.screenshots[*]`).
+- **Signing & store review booleans**: set `signing.android.playAppSigning: true`, `store.appStore.listingReviewed: true`, `store.appStore.privacyNutritionReviewed: true`, `store.googlePlay.listingReviewed: true`, `store.googlePlay.dataSafetyReviewed: true`, and replace all `"private:replace-with-..."` signing/store refs.
+- **Verification results & timestamps**: after capturing every listed case in `cases`, set `"result": "passed"` (and `"status": "passed"`), real `capturedAt` UTC ISO timestamps, real `device` / `osVersion` strings in `deviceSmoke`, and real `"private:..."` `evidenceRef`s across `nativeSecurity`, `mobileOidc`, `remotePush`, and `deviceSmoke`.
+- **Attestation**: attach the matching signed/verified `release/mobile-release-attestation.json` (or `MOBILE_RELEASE_ATTESTATION_FILE`), then run:
 
 ```bash
 env -u NODE_ENV bun run release:repo-check

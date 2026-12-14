@@ -119,11 +119,23 @@ class MacObserver(Observer):
 
     def marker(self, name):
         # Heavy macOS real-site renderer churn (Photopea) can delay CEF's UI
-        # thread up to ~60s on reuse opens; keep marker waits above the 60s
-        # process_adapter open bound while preserving strict 30s elsewhere.
-        wait = 75 if self.real and name in (
-            "app-browser-process.json", "app-browser-process-cancelled.json"
-        ) else MARKER_WAIT
+        # thread up to ~60s per open; keep marker waits above the 60s
+        # process_adapter open bound (2x 60s + setup/reset overhead for
+        # two-profile open markers, 75s for single-open reuse/cancel markers)
+        # while preserving strict 30s elsewhere.
+        if self.real and name in (
+            "app-browser-process-open.json",
+            "app-browser-process-restart-open.json",
+            "app-browser-process-reset-open.json",
+        ):
+            wait = 150
+        elif self.real and name in (
+            "app-browser-process.json",
+            "app-browser-process-cancelled.json",
+        ):
+            wait = 75
+        else:
+            wait = MARKER_WAIT
         return super().marker(name, wait=wait)
 
     def system_quit(self, page):

@@ -55,6 +55,39 @@ export function isInstallHandoffDeepLinkCandidate(raw: string): boolean {
   return false;
 }
 
+const utf8Encoder = new TextEncoder();
+
+function utf8ByteLength(value: string): number {
+  return utf8Encoder.encode(value).length;
+}
+
+/**
+ * Enforces exact UTF-8 byte limits and literal `?`/`#` return_uri checks so
+ * TypeScript matches the native Rust, Swift, and Kotlin validators identically.
+ */
+export function hasValidInstallHandoffBytes(
+  handoff: TakosumiInstallHandoff,
+  fullUrl?: string,
+): boolean {
+  if (fullUrl !== undefined && utf8ByteLength(fullUrl) > 4_096) return false;
+  for (const field of [handoff.source, handoff.git, handoff.ref, handoff.name]) {
+    if (field !== undefined && utf8ByteLength(field) > 4_096) return false;
+  }
+  for (const repoPath of [handoff.sourcePath, handoff.path]) {
+    if (repoPath !== undefined && utf8ByteLength(repoPath) > 1_024) return false;
+  }
+  if (handoff.returnUri !== undefined) {
+    if (
+      utf8ByteLength(handoff.returnUri) > 2_048 ||
+      handoff.returnUri.includes("?") ||
+      handoff.returnUri.includes("#")
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /**
  * Strictly validates an incoming `/install` Universal Link, App Link, or
  * `takosumi://install` payload against the 9-parameter app-handoff whitelist.
@@ -64,8 +97,9 @@ export function parseInstallHandoffDeepLink(
   raw: string,
 ): ParsedInstallHandoffDeepLink | undefined {
   if (!isInstallHandoffDeepLinkCandidate(raw)) return undefined;
-  const handoff = parseTakosumiInstallHandoffUrl(raw);
-  if (!handoff) {
+  const trimmed = raw.trim();
+  const handoff = parseTakosumiInstallHandoffUrl(trimmed);
+  if (!handoff || !hasValidInstallHandoffBytes(handoff, trimmed)) {
     return {
       ok: false,
       error: "Install handoff link failed whitelist validation.",
@@ -204,11 +238,15 @@ export interface WebHomeDeepLinkSource {
  */
 export async function subscribeWebHomeInstallHandoff(
   deepLink: WebHomeDeepLinkSource,
-  onInstallHandoff: (result: ParsedInstallHandoffDeepLink) => void,
+  onInstallHandoff: (
+    result: ParsedInstallHandoffDeepLink,
+    meta: { readonly fromCurrent: boolean },
+  ) => void,
   options: { readonly isPending?: () => boolean } = {},
 ): Promise<() => void> {
   let disposed = false;
   let lastRawUrl: string | undefined;
+  let liveRevision = 0;
   let initialSeen = new Set<string>();
   let unlisten: (() => void) | undefined;
 
@@ -219,10 +257,13 @@ export async function subscribeWebHomeInstallHandoff(
       const parsed = parseInstallHandoffDeepLink(raw);
       if (!parsed) continue;
       if (fromCurrent && initialSeen.has(raw)) continue;
-      if (!fromCurrent) initialSeen.add(raw);
+      if (!fromCurrent) {
+        initialSeen.add(raw);
+        liveRevision += 1;
+      }
       if (raw === lastRawUrl && options.isPending?.()) continue;
       lastRawUrl = raw;
-      onInstallHandoff(parsed);
+      onInstallHandoff(parsed, { fromCurrent });
       return;
     }
   };
@@ -240,7 +281,9 @@ export async function subscribeWebHomeInstallHandoff(
 
   try {
     const current = await deepLink.getCurrent();
-    deliver(current, true);
+    if (!disposed && liveRevision === 0) {
+      deliver(current, true);
+    }
   } catch {
     /* Cold-launch deep link unavailable outside mobile/deep-link runtime. */
   }

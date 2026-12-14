@@ -9,6 +9,7 @@ const AUTH_PATHS: &[&str] = &[
     "/sign-in",
     "/sign-in/callback",
 ];
+const ONE_SHOT_PATHS: &[&str] = &["/install"];
 const CREDENTIAL_NAMES: &[&str] = &[
     "accesskey",
     "accesstoken",
@@ -58,7 +59,9 @@ pub(crate) fn rememberable(raw: &str) -> bool {
     {
         return false;
     }
-    if tauri::Url::parse(raw).is_ok_and(|url| AUTH_PATHS.contains(&url.path())) {
+    if tauri::Url::parse(raw)
+        .is_ok_and(|url| AUTH_PATHS.contains(&url.path()) || ONE_SHOT_PATHS.contains(&url.path()))
+    {
         return false;
     }
     let query = raw.split_once('?').map_or("", |(_, query)| query);
