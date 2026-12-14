@@ -807,7 +807,7 @@ def main():
                            "-scheme", "DownloadFixture", "-destination", f"id={udid}",
                            "-derivedDataPath", str(scratch / "derived"), "-resultBundlePath", str(out / "Tests.xcresult"),
                            "-parallel-testing-enabled", "NO", "-maximum-concurrent-test-simulator-destinations", "1",
-                           "CODE_SIGNING_ALLOWED=NO"], out / "xcodebuild.log", timeout=1800, env=env)
+                           "CODE_SIGNING_ALLOWED=NO"], out / "xcodebuild.log", timeout=1200, env=env)
             require_test_pass(log)
             container = Path(command(["xcrun", "simctl", "get_app_container", udid, BUNDLE, "data"],
                                      out / "container.log").strip())
