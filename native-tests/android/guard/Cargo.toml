@@ -13,4 +13,4 @@ harness = false
 
 [dependencies]
 libc = "=0.2.186"
-serde_json = "=1.0.151"
+serde_json = "=1.0.157"
