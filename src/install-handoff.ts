@@ -10,8 +10,8 @@ import {
 } from "@takosjp/mobile-kit";
 
 export type ParsedInstallHandoffDeepLink =
-  | { readonly ok: true; readonly handoff: TakosumiInstallHandoff }
-  | { readonly ok: false; readonly error: string };
+  | { readonly ok: true; readonly handoff: TakosumiInstallHandoff; readonly rawUrl?: string }
+  | { readonly ok: false; readonly error: string; readonly rawUrl?: string };
 
 export type InstallHandoffTargetResolution =
   | {
@@ -62,6 +62,15 @@ function utf8ByteLength(value: string): number {
   return utf8Encoder.encode(value).length;
 }
 
+export function canonicalHandoffUrl(raw: string): string {
+  const trimmed = raw.trim();
+  try {
+    return new URL(trimmed).href;
+  } catch {
+    return trimmed;
+  }
+}
+
 function defaultSessionStorage(): Pick<Storage, "getItem" | "setItem"> | undefined {
   try {
     return typeof sessionStorage !== "undefined" ? sessionStorage : undefined;
@@ -80,28 +89,71 @@ function readHandledCurrentHandoff(
   }
 }
 
-function writeHandledCurrentHandoff(
-  storage: Pick<Storage, "setItem"> | undefined,
-  raw: string,
+export function markInstallHandoffHandled(
+  rawUrl: string | undefined,
+  storage: Pick<Storage, "setItem"> | undefined = defaultSessionStorage(),
+): void {
+  if (!rawUrl) return;
+  try {
+    storage?.setItem(HANDLED_CURRENT_INSTALL_HANDOFF_KEY, canonicalHandoffUrl(rawUrl));
+  } catch {
+    /* Best-effort reload deduplication within the current process. */
+  }
+}
+
+function clearHandledCurrentHandoffIfMatches(
+  storage: Pick<Storage, "getItem" | "setItem"> | undefined,
+  canonical: string,
 ): void {
   try {
-    storage?.setItem(HANDLED_CURRENT_INSTALL_HANDOFF_KEY, raw);
+    if (storage?.getItem(HANDLED_CURRENT_INSTALL_HANDOFF_KEY) === canonical) {
+      storage.setItem(HANDLED_CURRENT_INSTALL_HANDOFF_KEY, "");
+    }
   } catch {
     /* Best-effort reload deduplication within the current process. */
   }
 }
 
 /**
- * Enforces exact UTF-8 byte limits and literal `?`/`#` return_uri checks so
- * TypeScript matches the native Rust, Swift, and Kotlin validators identically.
+ * Enforces exact UTF-8 byte limits and literal `?`/`#` checks across `git`,
+ * packed `source` (`//subdir` and `?ref=`), `ref`, `name`, `sourcePath`/`path`,
+ * and `returnUri` so TypeScript matches Rust, Swift, and Kotlin identically.
  */
 export function hasValidInstallHandoffBytes(
   handoff: TakosumiInstallHandoff,
   fullUrl?: string,
 ): boolean {
   if (fullUrl !== undefined && utf8ByteLength(fullUrl) > 4_096) return false;
-  for (const field of [handoff.source, handoff.git]) {
-    if (field !== undefined && utf8ByteLength(field) > 2_048) return false;
+  if (handoff.git !== undefined) {
+    if (
+      utf8ByteLength(handoff.git) > 2_048 ||
+      handoff.git.includes("?") ||
+      handoff.git.includes("#")
+    ) {
+      return false;
+    }
+  }
+  if (handoff.source !== undefined) {
+    if (utf8ByteLength(handoff.source) > 2_048 || !handoff.source.startsWith("git::")) {
+      return false;
+    }
+    const rest = handoff.source.slice("git::".length);
+    let baseAndSubdir = rest;
+    const queryIdx = rest.indexOf("?");
+    if (queryIdx >= 0) {
+      baseAndSubdir = rest.slice(0, queryIdx);
+      const query = rest.slice(queryIdx + 1);
+      if (!query || query.includes("?") || query.includes("#")) return false;
+      const params = [...new URLSearchParams(query).entries()];
+      if (params.length !== 1 || params[0]![0] !== "ref") return false;
+      const refVal = params[0]![1];
+      if (!refVal || refVal.trim() !== refVal || utf8ByteLength(refVal) > 512) return false;
+    }
+    const subdirIdx = baseAndSubdir.indexOf("//", "https://".length);
+    if (subdirIdx >= 0) {
+      const subdir = baseAndSubdir.slice(subdirIdx + 2);
+      if (utf8ByteLength(subdir) > 1_024) return false;
+    }
   }
   if (handoff.ref !== undefined && utf8ByteLength(handoff.ref) > 512) return false;
   if (handoff.name !== undefined && utf8ByteLength(handoff.name) > 96) return false;
@@ -135,9 +187,10 @@ export function parseInstallHandoffDeepLink(
     return {
       ok: false,
       error: "Install handoff link failed whitelist validation.",
+      rawUrl: trimmed,
     };
   }
-  return { ok: true, handoff };
+  return { ok: true, handoff, rawUrl: trimmed };
 }
 
 /**
@@ -169,15 +222,16 @@ export function withInstallHandoffDeepLinks(
   ): string | undefined => {
     const parsed = parseInstallHandoffDeepLink(payload);
     if (!parsed) return payload;
+    const canonical = canonicalHandoffUrl(payload);
     if (isInitialLaunch) {
       if (liveHandoffSeen) return undefined;
-      if (handledLaunchPayloads.has(payload)) return undefined;
-      if (readHandledCurrentHandoff(storage) === payload) return undefined;
+      if (handledLaunchPayloads.has(canonical)) return undefined;
+      if (readHandledCurrentHandoff(storage) === canonical) return undefined;
     } else {
       liveHandoffSeen = true;
+      clearHandledCurrentHandoffIfMatches(storage, canonical);
     }
-    handledLaunchPayloads.add(payload);
-    writeHandledCurrentHandoff(storage, payload);
+    handledLaunchPayloads.add(canonical);
     onInstallHandoff(parsed);
     if (parsed.ok && parsed.handoff.targetHostUrl) {
       return createMobileConnectUrl({
@@ -301,19 +355,20 @@ export async function subscribeWebHomeInstallHandoff(
       if (typeof raw !== "string") continue;
       const parsed = parseInstallHandoffDeepLink(raw);
       if (!parsed) continue;
-      if (fromCurrent && (initialSeen.has(raw) || readHandledCurrentHandoff(storage) === raw)) {
+      const canonical = canonicalHandoffUrl(raw);
+      if (fromCurrent && (initialSeen.has(canonical) || readHandledCurrentHandoff(storage) === canonical)) {
         continue;
       }
       if (!fromCurrent) {
-        initialSeen.add(raw);
+        initialSeen.add(canonical);
         liveRevision += 1;
+        clearHandledCurrentHandoffIfMatches(storage, canonical);
       }
-      writeHandledCurrentHandoff(storage, raw);
-      if (raw === lastRawUrl && options.isPending?.()) {
+      if (canonical === lastRawUrl && options.isPending?.()) {
         if (!fromCurrent) options.onRepeatLiveHandoff?.(parsed);
         return;
       }
-      lastRawUrl = raw;
+      lastRawUrl = canonical;
       onInstallHandoff(parsed, { fromCurrent });
       return;
     }

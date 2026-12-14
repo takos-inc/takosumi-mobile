@@ -334,7 +334,7 @@ export function isRememberableAppScreenUrl(
     return false;
   }
   if ((!webHome && url.origin !== appOrigin) || !isLaunchableAppScreenUrl(rawUrl)) return false;
-  if (webHome && (ACCOUNTS_SIGN_IN_PATHS.has(url.pathname) || url.pathname === "/install")) return false;
+  if (webHome && (ACCOUNTS_SIGN_IN_PATHS.has(url.pathname) || url.pathname === "/install" || url.pathname === "/install/")) return false;
   if (/\s/u.test(rawUrl)) return false;
   const query = rawUrl.includes("?") ? rawUrl.slice(rawUrl.indexOf("?") + 1) : "";
   for (const pair of query.split("&")) {
@@ -346,7 +346,7 @@ export function isRememberableAppScreenUrl(
       if (
         lower === "handoff_nonce" ||
         lower === "return_uri" ||
-        (url.pathname === "/new" && (lower === "source" || lower === "git"))
+        ((url.pathname === "/new" || url.pathname === "/new/") && (lower === "source" || lower === "git"))
       ) {
         return false;
       }

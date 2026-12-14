@@ -84,7 +84,13 @@ test("an unconfirmed first-open retirement keeps the scope blocked until it is c
   state.openFails = false;
   await appHome.opener.open(sample);
   expect(dispatched.map(({ profile }) => profile)).toEqual([firstProfile, nextProfile]);
-  expect(retired).toEqual(Array.from({ length: 3 }, () => ({ profile: firstProfile, scope: work })));
+  expect(retired).toEqual([
+    { profile: firstProfile, scope: work },
+    { profile: firstProfile, scope: work },
+    { scope: work },
+    { profile: firstProfile, scope: work },
+    { scope: work },
+  ]);
 });
 
 test("a late launch acknowledgement cannot revive an already retired reservation", async () => {
@@ -176,7 +182,7 @@ test("Android launches an authorized app in the scope's isolated WebView and ref
   expect(opened[2]!.key).not.toBe(opened[0]!.key);
   expect(await home.opener.pinShortcut(sample)).toBe(false);
   await home.retire(work);
-  expect(retired).toEqual([{ profile: opened[0]!.profile, scope: work }]);
+  expect(retired).toEqual([{ profile: opened[0]!.profile, scope: work }, { scope: work }]);
   active = work;
   await home.opener.open(sample);
   expect(opened[3]!.profile).not.toBe(opened[0]!.profile);
@@ -356,13 +362,107 @@ test("resolvePendingAction survives a JS document reload via sessionStorage and 
   const nativeKey = opened[0]!.key;
 
   // Simulate JS reload after switching clients and returning to app-home.
-  const afterReload = makeController(() => work);
+  const retired: Array<{ readonly profile?: string; readonly scope: string }> = [];
+  const makeReloadedController = (active: () => string | undefined, profileId: string) =>
+    androidAppHomeScreens({
+      opener: createAppScreenOpener({
+        platform: "android",
+        invoke: async <T,>(_command: string, args?: Record<string, unknown>) => {
+          opened.push(args?.payload as AppScreenOpenRequest);
+          return undefined as T;
+        },
+        openExternalUrl: async () => {},
+      }),
+      activeScope: active,
+      newProfile: () => profileId,
+      retireProfile: async (payload) => { retired.push(payload); },
+      sessionStorage: sharedSessionStorage,
+    });
+
+  const afterReload = makeReloadedController(() => work, nextProfile);
   expect(afterReload.resolvePendingAction({ kind: "choose", key: nativeKey, url: sample.url, reason: "change" }))
     .toEqual({ kind: "choose", key: sample.key, url: sample.url, reason: "change" });
 
-  // Retiring the scope removes the persisted binding so a later reload rejects it.
+  // Opening a second app (profile B) after reload must NOT break chooser actions from surviving profile A.
+  await afterReload.opener.open({ ...sample, key: "app:other:main" });
+  expect(afterReload.resolvePendingAction({ kind: "choose", key: nativeKey, url: sample.url, reason: "change" }))
+    .toEqual({ kind: "choose", key: sample.key, url: sample.url, reason: "change" });
+
+  // Retiring the scope sweeps BOTH profile B and pre-reload surviving profile A, and drops all bindings.
   await afterReload.retire(work);
-  const afterSignOut = makeController(() => work);
+  expect(retired).toEqual([
+    { profile: nextProfile, scope: work },
+    { scope: work },
+  ]);
+  const afterSignOut = makeReloadedController(() => work, nextProfile);
   expect(afterSignOut.resolvePendingAction({ kind: "choose", key: nativeKey, url: sample.url, reason: "change" }))
     .toBeUndefined();
+});
+
+test("retire sweeps scope without sessionStorage, keeps scope blocked across failures, and deduplicates concurrent sweeps", async () => {
+  const retired: Array<{ readonly profile?: string; readonly scope: string }> = [];
+  const sweepGate = Promise.withResolvers<void>();
+  let failExact = false;
+  let failSweep = false;
+  let holdSweep = false;
+  const profiles = [firstProfile, nextProfile];
+  const home = androidAppHomeScreens({
+    opener: createAppScreenOpener({
+      platform: "android",
+      invoke: async () => undefined as never,
+      openExternalUrl: async () => {},
+    }),
+    activeScope: () => work,
+    newProfile: () => profiles.shift()!,
+    sessionStorage: undefined,
+    async retireProfile(payload) {
+      retired.push(payload);
+      if (payload.profile && failExact) throw new Error("exact failed");
+      if (!payload.profile) {
+        if (holdSweep) await sweepGate.promise;
+        if (failSweep) throw new Error("sweep failed");
+      }
+    },
+  });
+
+  await home.opener.open(sample);
+  // Failed exact retirement still attempts the scope-wide sweep, drops bindings, and keeps scope blocked.
+  failExact = true;
+  await expect(home.retire(work)).rejects.toThrow("exact failed");
+  await expect(home.opener.open(sample)).rejects.toThrow("アプリを閉じて");
+  expect(retired).toEqual([
+    { profile: firstProfile, scope: work },
+    { scope: work },
+  ]);
+
+  // Exact succeeds, scope sweep fails: scope stays blocked and retry does not re-run exact retirement.
+  failExact = false;
+  failSweep = true;
+  await expect(home.retire(work)).rejects.toThrow("sweep failed");
+  await expect(home.opener.open(sample)).rejects.toThrow("アプリを閉じて");
+  expect(retired).toEqual([
+    { profile: firstProfile, scope: work },
+    { scope: work },
+    { profile: firstProfile, scope: work },
+    { scope: work },
+  ]);
+
+  // Concurrent retire calls deduplicate the scope sweep while keeping the scope blocked until resolved.
+  failSweep = false;
+  holdSweep = true;
+  const r1 = home.retire(work);
+  const r2 = home.retire(work);
+  await expect(home.opener.open(sample)).rejects.toThrow("アプリを閉じて");
+  sweepGate.resolve();
+  await Promise.all([r1, r2]);
+  expect(retired).toEqual([
+    { profile: firstProfile, scope: work },
+    { scope: work },
+    { profile: firstProfile, scope: work },
+    { scope: work },
+    { scope: work },
+  ]);
+
+  // Once full scope retirement succeeds, a new profile can open.
+  await home.opener.open(sample);
 });

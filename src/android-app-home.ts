@@ -96,10 +96,13 @@ export function androidAppHomeScreens(input: {
     dispatched: boolean;
     opened: boolean;
     blocked: boolean;
+    retired: boolean;
     retirement?: Promise<void>;
   };
   const storage = "sessionStorage" in input ? input.sessionStorage : defaultSessionStorage();
   const profiles = new Map<string, Profile>();
+  const blockedScopes = new Set<string>();
+  const scopeRetirements = new Map<string, Promise<void>>();
   const nativeKeys = readPersistedNativeKeys(storage);
   function rememberNativeKey(nativeKey: string, binding: NativeKeyBinding) {
     nativeKeys.delete(nativeKey);
@@ -121,12 +124,15 @@ export function androidAppHomeScreens(input: {
     }
     if (changed) writePersistedNativeKeys(storage, nativeKeys);
   }
-  function retire(scope: string, profile: Profile): Promise<void> {
+  function retirePendingLaunch(scope: string, profile: Profile): Promise<void> {
     if (profile.retirement) return profile.retirement;
     profile.blocked = true;
     dropNativeKeys(scope, profile.id);
     profile.retirement = Promise.resolve().then(async () => {
-      if (profile.dispatched) await input.retireProfile({ profile: profile.id, scope });
+      if (profile.dispatched && !profile.retired) {
+        await input.retireProfile({ profile: profile.id, scope });
+        profile.retired = true;
+      }
       if (profiles.get(scope) === profile) profiles.delete(scope);
     }).finally(() => {
       profile.retirement = undefined;
@@ -146,18 +152,26 @@ export function androidAppHomeScreens(input: {
       if (!scope || request.scope !== scope || !/^[0-9a-f]{64}$/u.test(scope)) {
         throw new Error("アプリを開くには、このTakosumiにログインしてください。");
       }
+      if (blockedScopes.has(scope)) {
+        throw new Error("このログインで開いたアプリを閉じてから、もう一度開いてください。");
+      }
       const profile = profiles.get(scope) ?? {
         id: (input.newProfile ?? newWebProfile)(),
         opening: false,
         dispatched: false,
         opened: false,
         blocked: false,
+        retired: false,
       };
       if (profile.blocked) throw new Error("このログインで開いたアプリを閉じてから、もう一度開いてください。");
       if (profile.opening) throw new Error("アプリを開いています。");
       profile.opening = true;
       profiles.set(scope, profile);
-      const isCurrent = () => input.activeScope() === scope && profiles.get(scope) === profile && !profile.blocked;
+      const isCurrent = () =>
+        input.activeScope() === scope &&
+        !blockedScopes.has(scope) &&
+        profiles.get(scope) === profile &&
+        !profile.blocked;
       const assertCurrent = () => {
         if (!isCurrent()) throw new Error("ログインが切り替わりました。ホームからもう一度開いてください。");
       };
@@ -173,9 +187,9 @@ export function androidAppHomeScreens(input: {
         profile.opened = true;
       } catch (error) {
         // An invoke rejection alone cannot tell us whether a task was launched.
-        if (!profile.opened && profiles.get(scope) === profile && !profile.blocked) {
+        if (!profile.opened && profiles.get(scope) === profile && !profile.blocked && !blockedScopes.has(scope)) {
           try {
-            await retire(scope, profile);
+            await retirePendingLaunch(scope, profile);
           } catch {
             // Keep the scope blocked until its exact retirement is acknowledged.
           }
@@ -192,22 +206,57 @@ export function androidAppHomeScreens(input: {
       if (!action.key.startsWith("app-home:")) return undefined;
       const binding = nativeKeys.get(action.key);
       const scope = input.activeScope();
-      if (!binding || !scope || binding.scope !== scope) return undefined;
+      if (!binding || !scope || binding.scope !== scope || blockedScopes.has(scope)) return undefined;
       const profile = profiles.get(scope);
-      // When a JS document reload cleared in-memory profiles, allow resolving
-      // surviving bindings for the active scope; if a profile IS tracked in this
-      // document, require it to match and not be blocked.
-      if (profile && (profile.id !== binding.profileId || profile.blocked)) return undefined;
+      // Only reject if this exact profile is currently blocked/retiring; a
+      // surviving pre-reload activity for the same active scope stays resolvable
+      // even after a newer profile is opened in this document.
+      if (profile && profile.id === binding.profileId && profile.blocked) return undefined;
       return { ...action, key: binding.entryKey };
     },
     async retire(scope: string) {
-      const profile = profiles.get(scope);
-      if (profile) {
-        await retire(scope, profile);
-      } else if (/^[0-9a-f]{64}$/u.test(scope)) {
-        dropNativeKeys(scope);
-        await input.retireProfile({ scope });
-      }
+      if (!/^[0-9a-f]{64}$/u.test(scope)) return;
+      const existing = scopeRetirements.get(scope);
+      if (existing) return existing;
+      blockedScopes.add(scope);
+      dropNativeKeys(scope);
+      const tracked = profiles.get(scope);
+      if (tracked) tracked.blocked = true;
+      const pending = Promise.resolve().then(async () => {
+        let firstError: unknown;
+        if (tracked) {
+          if (tracked.retirement) {
+            try {
+              await tracked.retirement;
+            } catch {
+              // Retry exact retirement below before performing the scope-wide sweep.
+            }
+          }
+          if (tracked.dispatched && !tracked.retired) {
+            try {
+              await input.retireProfile({ profile: tracked.id, scope });
+              tracked.retired = true;
+            } catch (error) {
+              firstError = error;
+            }
+          }
+        }
+        // Always attempt native scope-wide retirement even if exact-profile
+        // teardown failed, so pre-reload surviving profiles are still swept
+        // while keeping the scope blocked until both retirements succeed.
+        try {
+          await input.retireProfile({ scope });
+        } catch (error) {
+          firstError ??= error;
+        }
+        if (firstError !== undefined) throw firstError;
+        if (tracked && profiles.get(scope) === tracked) profiles.delete(scope);
+        blockedScopes.delete(scope);
+      }).finally(() => {
+        if (scopeRetirements.get(scope) === pending) scopeRetirements.delete(scope);
+      });
+      scopeRetirements.set(scope, pending);
+      return pending;
     },
   };
 }

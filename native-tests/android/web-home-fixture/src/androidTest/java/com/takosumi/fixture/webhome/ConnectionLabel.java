@@ -65,7 +65,7 @@ final class ConnectionLabel {
         if (node == null || node.value == null) return false;
         return matches(node.value.text, name, origin) || matches(node.value.description, name, origin);
     }
-    private static boolean settingsName(Node node, String targetPackage, String name) {
+    static boolean settingsName(Node node, String targetPackage, String name) {
         if (!ready(node, targetPackage) || !node.value.clickable) return false;
         String label = name + "の設定";
         String text = node.value.text, description = node.value.description;
@@ -103,6 +103,7 @@ final class ConnectionLabel {
         }
         if (settings == null) return null;
         Node summary = null, remove = null, clear = null;
+        boolean note = false;
         int controls = 0;
         for (Node node : nodes) if (node != null && same(node.parent, settings.identity)) {
             if (!ready(node, targetPackage) || !contains(settings, node) ||
@@ -121,8 +122,12 @@ final class ConnectionLabel {
                 if (clear != null) return null;
                 clear = node;
                 controls++;
-            } else if (node.value.clickable || !"android.view.View".equals(node.className) ||
-                    !"接続先を外してもログインは残ります。".equals(node.value.text)) return null;
+            } else if (!note && !node.value.clickable
+                    && ("android.view.View".equals(node.className) || "android.widget.TextView".equals(node.className))
+                    && "接続先を外してもログインは残ります。".equals(node.value.text)
+                    && empty(node.value.description)) {
+                note = true;
+            } else return null;
         }
         if (controls != 3 || summary == null || remove == null || clear == null) return null;
         AccessibleName.Candidate a = remove.value, b = clear.value;

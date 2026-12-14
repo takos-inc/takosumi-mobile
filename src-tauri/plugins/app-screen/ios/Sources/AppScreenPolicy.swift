@@ -658,7 +658,8 @@ enum AppScreenPolicy {
         if webHome {
             guard let path = encodedPath(rawUrl),
                   !accountsSignInPaths.contains(path),
-                  path != "/install" else { return false }
+                  path != "/install",
+                  path != "/install/" else { return false }
         }
         guard let origin = origin(of: rawUrl), webHome || origin == appOrigin,
               let host = URL(string: rawUrl)?.host, !isShellHost(host) else {
@@ -666,6 +667,7 @@ enum AppScreenPolicy {
         }
         guard let question = rawUrl.firstIndex(of: "?") else { return true }
         let path = webHome ? encodedPath(rawUrl) : nil
+        let isNewPath = path == "/new" || path == "/new/"
         let query = rawUrl[rawUrl.index(after: question)...]
         for pair in query.split(separator: "&", omittingEmptySubsequences: true) {
             let parts = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
@@ -677,7 +679,7 @@ enum AppScreenPolicy {
             if webHome {
                 let lower = name.lowercased()
                 if lower == "handoff_nonce" || lower == "return_uri" ||
-                    (path == "/new" && (lower == "source" || lower == "git")) {
+                    (isNewPath && (lower == "source" || lower == "git")) {
                     return false
                 }
             }

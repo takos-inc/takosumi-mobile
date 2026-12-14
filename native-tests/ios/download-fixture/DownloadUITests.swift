@@ -127,7 +127,7 @@ final class DownloadUITests: XCTestCase {
 
     private func acceptSave() {
         let alert = app.alerts["ファイルを保存"]
-        XCTAssertTrue(alert.waitForExistence(timeout: 10))
+        XCTAssertTrue(alert.waitForExistence(timeout: 30))
         alert.buttons["保存"].tap()
     }
 
@@ -135,13 +135,13 @@ final class DownloadUITests: XCTestCase {
         XCTAssertFalse(exportSurfaceBlocksHost(),
                        "Cannot close the App screen while the OS export surface still blocks the host")
         let close = menuAction("閉じる")
-        XCTAssertTrue(close.waitForExistence(timeout: 10), "The screen's own close control is missing")
+        XCTAssertTrue(close.waitForExistence(timeout: 20), "The screen's own close control is missing")
         // An OS export surface can still be dismissing when the element
         // already exists: its tap then computes hit point {-1,-1} and lands
         // nowhere (run 42971293681: the Files save kept the sheet up for
         // several more seconds). Wait until the real control is hittable —
         // same bound.
-        let deadline = Date().addingTimeInterval(10)
+        let deadline = Date().addingTimeInterval(20)
         while !close.isHittable && Date() < deadline {
             Thread.sleep(forTimeInterval: 0.1)
         }
@@ -154,7 +154,7 @@ final class DownloadUITests: XCTestCase {
         // no coordinates or replacement close operation bypass the control.
         let covered = !close.isHittable
         close.tap()
-        XCTAssertTrue(app.buttons["Inspect files"].waitForExistence(timeout: 10),
+        XCTAssertTrue(app.buttons["Inspect files"].waitForExistence(timeout: 30),
                       covered ? "閉じる stayed covered and its tap landed nowhere"
                               : "Close did not return to the file list")
         lastClosedAt = Date()
@@ -171,7 +171,7 @@ final class DownloadUITests: XCTestCase {
                 value["closedDuringExport"] as? Bool == true && value["exportFileRetained"] as? Bool == true &&
                 value["exportCloseTimedOut"] as? Bool == false
         }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed, app.staticTexts["fixture-receipt"].label)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 20), .completed, app.staticTexts["fixture-receipt"].label)
     }
 
     private func exportToFixtureDocuments(afterSessionClose: Bool = false) {
@@ -187,12 +187,12 @@ final class DownloadUITests: XCTestCase {
             .containing(NSPredicate(format: "label == %@", "Save to Files"))
             .firstMatch
         // Standard English iOS fixture. Missing actions fail; no fake export.
-        if !saveToFiles.waitForExistence(timeout: 5) { app.swipeUp() }
+        if !saveToFiles.waitForExistence(timeout: 15) { app.swipeUp() }
         // Run 43218039839 tapped the real action cell, but its share sheet
         // stayed up with unresolved activity icons. Existence alone does
-        // not establish an actionable control. Reuse the second five-second
-        // wait for readiness and keep the resolved state as evidence; this
-        // does not establish why the OS activity failed to open.
+        // not establish an actionable control. Reuse the second wait for
+        // readiness and keep the resolved state as evidence; this does not
+        // establish why the OS activity failed to open.
         var lastReadiness = "No completed readiness evaluation"
         let actionable = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             let startedAt = Date().timeIntervalSince1970
@@ -213,7 +213,7 @@ final class DownloadUITests: XCTestCase {
             lastReadiness = "startedAt=\(startedAt) exists=true existsAt=\(existsAt) enabled=true enabledAt=\(enabledAt) hittable=\(hittable) hittableAt=\(hittableAt)"
             return hittable
         }, object: nil)
-        let ready = XCTWaiter.wait(for: [actionable], timeout: 5)
+        let ready = XCTWaiter.wait(for: [actionable], timeout: 15)
         let verdict = XCTAttachment(string: "Readiness wait result: \(ready)\nLast existing predicate reads: \(lastReadiness)")
         verdict.name = "Save to Files readiness verdict"
         verdict.lifetime = .keepAlways
@@ -242,16 +242,16 @@ final class DownloadUITests: XCTestCase {
         }
         // The picker can reopen one level above the remembered folder — a
         // location level where Save legitimately does not exist until a
-        // folder is chosen — and its remote view takes seconds to attach
-        // after a system stall (run 42961067390: the picker materialized
-        // past the old 10 s Save wait while its remote hierarchy errored).
+        // folder is chosen — and its remote view takes tens of seconds to
+        // attach on a cold Intel iOS 26.5 simulator (run 49372613030:
+        // Browse View (Picker) materialized ~50 s after tapping Save to Files).
         // Wait for the picker itself before looking for any control in it.
-        filesElement("OS Files export picker did not open", timeout: 30) {
+        filesElement("OS Files export picker did not open", timeout: 90) {
             $0.otherElements["Browse View (Picker)"].firstMatch
         }
         // Files remembers the previously selected folder for the next export.
         if filesExists({ $0.navigationBars["Download Fixture"] }) {
-            filesElement("OS Files export Save did not open") { $0.buttons["Save"].firstMatch }.tap()
+            filesElement("OS Files export Save did not open", timeout: 30) { $0.buttons["Save"].firstMatch }.tap()
             waitForFilesDismissal()
             return
         }
@@ -268,10 +268,10 @@ final class DownloadUITests: XCTestCase {
             // Browse is an optional route inside the same real picker; tap it
             // only when either hierarchy actually shows it.
             if let browse = filesOptional({ $0.buttons["Browse"].firstMatch }, timeout: 3) { browse.tap() }
-            filesElement("Files On My iPhone did not appear", timeout: 5) { localElement($0) }.tap()
+            filesElement("Files On My iPhone did not appear", timeout: 45) { localElement($0) }.tap()
         }
-        filesElement("Download Fixture folder did not appear", timeout: 5) { $0.staticTexts["Download Fixture"].firstMatch }.tap()
-        filesElement("OS Files export Save did not remain", timeout: 5) { $0.buttons["Save"].firstMatch }.tap()
+        filesElement("Download Fixture folder did not appear", timeout: 30) { $0.staticTexts["Download Fixture"].firstMatch }.tap()
+        filesElement("OS Files export Save did not remain", timeout: 30) { $0.buttons["Save"].firstMatch }.tap()
         waitForFilesDismissal()
     }
 
@@ -292,7 +292,7 @@ final class DownloadUITests: XCTestCase {
         let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate { [self] _, _ in
             !exportSurfaceBlocksHost(requiringHostReturn: true)
         }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 10), .completed,
+        XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 30), .completed,
                        "Save did not return control from the OS export surface")
     }
 

@@ -124,6 +124,16 @@ public final class ConnectionLabelTest {
         refuse(replace(n, 4, changedValue(summary, value(PKG, "設定", "Personalの設定", true, true, true, 63, 1191, 1021, 1260))));
         require(ConnectionLabel.selectClear(replace(n, 4, changedValue(summary,
             value(PKG, "設定", "Workの設定", true, true, true, 63, 1191, 1021, 1260))), PKG, "Work", ORIGIN) != null);
+        ConnectionLabel.Node note = n.get(7);
+        require(ConnectionLabel.selectClear(replace(n, 7,
+            new ConnectionLabel.Node(note.identity, note.parent, "android.widget.TextView", note.value)),
+            PKG, "Work", ORIGIN) != null);
+        refuse(replace(n, 7, changedValue(note, value(PKG, note.value.text, "unexpected", true, false, true, 63, 1361, 1021, 1460))));
+        List<ConnectionLabel.Node> duplicateNote = new ArrayList<>(n);
+        duplicateNote.add(new ConnectionLabel.Node(new Object(), note.parent, note.className, note.value));
+        refuse(duplicateNote);
+        require(ConnectionLabel.settingsName(summary, PKG, "Work"));
+        require(!ConnectionLabel.settingsName(summary, PKG, "Personal"));
         List<ConnectionLabel.Node> duplicate = new ArrayList<>(n);
         duplicate.add(new ConnectionLabel.Node(new Object(), clear.parent, clear.className, clear.value)); refuse(duplicate);
         duplicate = new ArrayList<>(n); duplicate.add(new ConnectionLabel.Node(new Object(), card.parent, card.className, card.value)); refuse(duplicate);

@@ -9,6 +9,7 @@ import {
   webHomeInstallRequest,
 } from "./web-connections.ts";
 import {
+  markInstallHandoffHandled,
   subscribeWebHomeInstallHandoff,
   type ParsedInstallHandoffDeepLink,
 } from "./install-handoff.ts";
@@ -101,9 +102,12 @@ if (!web) {
     recover={canRecover() ? (connection, ticket) => recoverWebProfile(connection, ticket, invoke) : undefined}
     permissionPrompts={permissionPrompts()}
     installHandoff={pendingInstallHandoff()}
-    dismissInstallHandoff={(expected) =>
-      setPendingInstallHandoff((current) => (!expected || current === expected ? undefined : current))
-    }
+    dismissInstallHandoff={(expected) => {
+      const current = pendingInstallHandoff();
+      if (expected && current !== expected) return;
+      if (current?.rawUrl) markInstallHandoffHandled(current.rawUrl);
+      setPendingInstallHandoff(undefined);
+    }}
     open={async (connection, installHandoff) => {
     if (isTauri()) {
       await openWebConnection(connection, invoke, installHandoff);

@@ -115,7 +115,25 @@ export function createProductNativeBridge(): NativeBridge {
       checkPermissions,
       requestPermissions,
     },
-    biometric: { authenticate, checkStatus },
+    biometric: {
+      authenticate,
+      // `tauri-plugin-biometric`'s status check inspects biometrics only, whereas
+      // Takosumi enables `allowDeviceCredential: true` so passcode/PIN-only devices
+      // still unlock through the OS prompt when only biometry itself is unavailable.
+      checkStatus: async () => {
+        const status = await checkStatus();
+        if (status.isAvailable) return status;
+        const biometricOnlyUnavailable = new Set([
+          "biometryNotEnrolled",
+          "biometryNotAvailable",
+          "biometryLockout",
+        ]);
+        if (status.errorCode && biometricOnlyUnavailable.has(status.errorCode)) {
+          return { isAvailable: true };
+        }
+        return status;
+      },
+    },
     clipboard: { writeText },
   });
 }

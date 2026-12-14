@@ -202,6 +202,7 @@ describe("windows-cef-pe", () => {
   test("the system DLL list is exactly the CEF 154 runtime's imports", () => {
     expect([...SYSTEM_DLLS].sort()).toEqual([
       "advapi32.dll",
+      "bcryptprimitives.dll",
       "cfgmgr32.dll",
       "crypt32.dll",
       "dwrite.dll",

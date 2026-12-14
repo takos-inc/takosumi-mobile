@@ -225,20 +225,59 @@ public final class WebHomeOperationTest {
         return nodes;
     }
 
+    private UiObject2 findUniqueSettingsSummary(String name) {
+        UiObject2 selected = null;
+        for (UiObject2 value : device.findObjects(By.pkg(TARGET).enabled(true))) {
+            ConnectionLabel.Node node = new ConnectionLabel.Node(
+                value, value.getParent(), value.getClassName(), nameSnapshot(value));
+            if (!ConnectionLabel.settingsName(node, TARGET, name)) continue;
+            assertNull("Ambiguous actual App settings toggle: " + name, selected);
+            selected = value;
+        }
+        return selected;
+    }
+
     private void clearConnectionData(String name) {
         // Management is opt-in. Require the account's settings to be absent
         // before the single explicit reveal gesture, then bind its clear action.
         assertFalse("Saved connection settings must start collapsed",
-            device.hasObject(By.desc(name + "の設定").pkg(TARGET)));
+            device.hasObject(By.desc(name + "の設定").pkg(TARGET))
+                || device.hasObject(By.text(name + "の設定").pkg(TARGET)));
         one(By.text("ログイン先を管理"), null, true);
         click("ログイン先を管理");
-        UiObject2 namedSettings = device.findObject(By.desc(name + "の設定").pkg(TARGET));
-        if (namedSettings == null || namedSettings.getVisibleBounds().isEmpty()) {
-            List<UiObject2> views = device.findObjects(By.clazz("android.webkit.WebView").pkg(TARGET).scrollable(true));
-            assertEquals("The owned picker must have one scrollable WebView", 1, views.size());
-            views.get(0).scroll(Direction.UP, 0.8f);
-        }
-        one(By.desc(name + "の設定")).click();
+        expect("戻る");
+        long revealEnd = SystemClock.elapsedRealtime() + 15000;
+        boolean scrolled = false;
+        boolean clickedSummary = false;
+        do {
+            List<UiObject2> views = device.findObjects(
+                By.clazz("android.webkit.WebView").pkg(TARGET).scrollable(true));
+            assertTrue("The owned picker must have at most one scrollable WebView, found " + views.size(),
+                views.size() <= 1);
+            UiObject2 ready = null;
+            try {
+                UiObject2 candidate = findUniqueSettingsSummary(name);
+                if (candidate != null) {
+                    ConnectionLabel.Node fresh = new ConnectionLabel.Node(
+                        candidate, candidate.getParent(), candidate.getClassName(), nameSnapshot(candidate));
+                    if (ConnectionLabel.settingsName(fresh, TARGET, name)) ready = candidate;
+                }
+            } catch (StaleObjectException ignored) {
+                // No gesture occurred. Reacquire within the same deadline.
+            }
+            if (ready != null && SystemClock.elapsedRealtime() < revealEnd) {
+                ready.click(); // Never catch/retry a possibly delivered gesture.
+                clickedSummary = true;
+                break;
+            }
+            if (!scrolled && views.size() == 1
+                    && views.get(0).isEnabled() && !views.get(0).getVisibleBounds().isEmpty()) {
+                scrolled = true;
+                views.get(0).scroll(Direction.UP, 0.8f);
+            }
+            SystemClock.sleep(100);
+        } while (SystemClock.elapsedRealtime() < revealEnd);
+        assertTrue("Actual App settings toggle did not become ready: " + name, clickedSummary);
         long end = SystemClock.elapsedRealtime() + 15000;
         do {
             UiObject2 ready = null;

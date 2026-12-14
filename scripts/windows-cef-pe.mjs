@@ -15,6 +15,8 @@
  */
 export const SYSTEM_DLLS = new Set([
   "advapi32.dll",
+  // Rust std / getrandom ProcessPrng on Windows 10/11 (all editions, incl. N/KN).
+  "bcryptprimitives.dll",
   "cfgmgr32.dll",
   "crypt32.dll",
   "dwrite.dll",

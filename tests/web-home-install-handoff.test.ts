@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { createTauriSafeFetch, type NativeBridge } from "@takosjp/mobile-kit";
 import installCases from "../src-tauri/plugins/app-screen/web-home-install-cases.json";
 import {
+  markInstallHandoffHandled,
   parseInstallHandoffDeepLink,
   subscribeWebHomeInstallHandoff,
   withInstallHandoffDeepLinks,
@@ -269,8 +270,9 @@ test("createTauriSafeFetch enforces maxRedirections: 0 for redirect error and ma
   expect((await notModified("https://app.takosumi.com/", { redirect: "error" })).status).toBe(304);
 });
 
-test("subscribeWebHomeInstallHandoff suppresses dismissed getCurrent across reload and surfaces repeat live taps", async () => {
-  const url = "https://app.takosumi.com/install?source=git%3A%3Ahttps%3A%2F%2Fgithub.com%2Ftakos-inc%2Fyurucommu.git";
+test("subscribeWebHomeInstallHandoff preserves undismissed handoff across client switch, suppresses dismissed getCurrent even after port normalization, and surfaces repeat live taps", async () => {
+  const rawWithPort = "https://app.takosumi.com:443/install?source=git%3A%3Ahttps%3A%2F%2Fgithub.com%2Ftakos-inc%2Fyurucommu.git";
+  const normalizedUrl = "https://app.takosumi.com/install?source=git%3A%3Ahttps%3A%2F%2Fgithub.com%2Ftakos-inc%2Fyurucommu.git";
   const store = new Map<string, string>();
   const sharedSessionStorage: Pick<Storage, "getItem" | "setItem"> = {
     getItem: (key) => store.get(key) ?? null,
@@ -283,7 +285,7 @@ test("subscribeWebHomeInstallHandoff suppresses dismissed getCurrent across relo
 
   const firstDispose = await subscribeWebHomeInstallHandoff(
     {
-      getCurrent: async () => [url],
+      getCurrent: async () => [rawWithPort],
       async onOpenUrl(handler) {
         listener = handler;
         return () => { listener = undefined; };
@@ -300,18 +302,35 @@ test("subscribeWebHomeInstallHandoff suppresses dismissed getCurrent across relo
     },
   );
   expect(delivered).toHaveLength(1);
-  // Tapping the identical link again while pending triggers onRepeatLiveHandoff without replacing pending.
-  listener?.([url]);
+  // Tapping the identical link again (even normalized) while pending triggers onRepeatLiveHandoff without replacing pending.
+  listener?.([normalizedUrl]);
   expect(delivered).toHaveLength(1);
   expect(repeated).toHaveLength(1);
   firstDispose();
 
-  // Simulating client-switch reload after dismissing: the same getCurrent snapshot must NOT reappear.
+  // Switching clients BEFORE dismissing/confirming preserves the still-pending handoff.
+  const whileUndismissed: ParsedInstallHandoffDeepLink[] = [];
+  const undismissedDispose = await subscribeWebHomeInstallHandoff(
+    {
+      getCurrent: async () => [normalizedUrl],
+      async onOpenUrl(handler) {
+        listener = handler;
+        return () => { listener = undefined; };
+      },
+    },
+    (result) => whileUndismissed.push(result),
+    { isPending: () => false, sessionStorage: sharedSessionStorage },
+  );
+  expect(whileUndismissed).toHaveLength(1);
+  undismissedDispose();
+
+  // Dismissing records canonical URL; reloading after client switch suppresses the normalized getCurrent snapshot.
+  markInstallHandoffHandled(rawWithPort, sharedSessionStorage);
   pending = undefined;
   const afterReload: ParsedInstallHandoffDeepLink[] = [];
   const secondDispose = await subscribeWebHomeInstallHandoff(
     {
-      getCurrent: async () => [url],
+      getCurrent: async () => [normalizedUrl],
       async onOpenUrl(handler) {
         listener = handler;
         return () => { listener = undefined; };
@@ -322,7 +341,7 @@ test("subscribeWebHomeInstallHandoff suppresses dismissed getCurrent across relo
   );
   expect(afterReload).toHaveLength(0);
   // A fresh live tap of the same URL still delivers after reload.
-  listener?.([url]);
+  listener?.([normalizedUrl]);
   expect(afterReload).toHaveLength(1);
   secondDispose();
 });

@@ -63,6 +63,7 @@ import { withAppScreenDeepLinks } from "./deep-links.ts";
 import {
   installHandoffProductLabel,
   installHandoffSourceLabel,
+  markInstallHandoffHandled,
   resolveInstallHandoffTargetUrl,
   withInstallHandoffDeepLinks,
 } from "./install-handoff.ts";
@@ -218,11 +219,16 @@ function startTakosumiMobile(appHome: boolean) {
   const [recent, setRecent] = createSignal<readonly RecentApp[]>([]);
   const [pendingAction, setPendingAction] = createSignal<AppScreenAction>();
   const [pendingInstallHandoff, setPendingInstallHandoff] =
-    createSignal<TakosumiInstallHandoff>();
+    createSignal<{ readonly handoff: TakosumiInstallHandoff; readonly rawUrl?: string }>();
   const installHandoff: InstallHandoffWiring = {
-    pending: pendingInstallHandoff,
-    clear: (expected) =>
-      setPendingInstallHandoff((current) => (!expected || current === expected ? undefined : current)),
+    pending: () => pendingInstallHandoff()?.handoff,
+    clear: (expected) => {
+      const active = pendingInstallHandoff();
+      if (!expected || active?.handoff === expected) {
+        if (active?.rawUrl) markInstallHandoffHandled(active.rawUrl);
+        setPendingInstallHandoff(undefined);
+      }
+    },
   };
   const router = createOpenRouter({
     opener,
@@ -318,10 +324,11 @@ function startTakosumiMobile(appHome: boolean) {
       }),
       (result) => {
         if (!result.ok) {
+          if (result.rawUrl) markInstallHandoffHandled(result.rawUrl);
           console.warn(`Ignored install handoff link: ${result.error}`);
           return;
         }
-        setPendingInstallHandoff(result.handoff);
+        setPendingInstallHandoff({ handoff: result.handoff, rawUrl: result.rawUrl });
       },
     ),
     productAdapter,

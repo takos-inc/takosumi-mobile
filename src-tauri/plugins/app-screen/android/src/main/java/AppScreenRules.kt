@@ -182,7 +182,7 @@ internal object AppScreenRules {
         if ((!webHome && origin != appOrigin) || isShellHost(hostOf(origin))) return false
         val path = if (webHome) {
             val rawPath = runCatching { java.net.URI(rawUrl).rawPath }.getOrNull() ?: return false
-            if (rawPath in ACCOUNTS_SIGN_IN_PATHS || rawPath == "/install") return false
+            if (rawPath in ACCOUNTS_SIGN_IN_PATHS || rawPath == "/install" || rawPath == "/install/") return false
             rawPath
         } else {
             null
@@ -190,6 +190,7 @@ internal object AppScreenRules {
         if (rawUrl.any { it.isWhitespace() }) return false
         val query = rawUrl.substringAfter('?', "")
         if (query.isEmpty()) return true
+        val isNewPath = path == "/new" || path == "/new/"
         for (pair in query.split('&')) {
             if (pair.isEmpty()) continue
             val name = decode(pair.substringBefore('=')) ?: return false
@@ -198,7 +199,7 @@ internal object AppScreenRules {
             if (webHome) {
                 val lower = name.lowercase()
                 if (lower == "handoff_nonce" || lower == "return_uri" ||
-                    (path == "/new" && (lower == "source" || lower == "git"))
+                    (isNewPath && (lower == "source" || lower == "git"))
                 ) return false
             }
         }

@@ -50,9 +50,10 @@ const CREDENTIAL_NAMES: &[&str] = &[
 ];
 
 fn is_install_handoff_route(path: &str, query: &str) -> bool {
-    if path == "/install" {
+    if path == "/install" || path == "/install/" {
         return true;
     }
+    let is_new_path = path == "/new" || path == "/new/";
     query
         .split('&')
         .filter(|pair| !pair.is_empty())
@@ -64,7 +65,7 @@ fn is_install_handoff_route(path: &str, query: &str) -> bool {
             let lower = name.to_ascii_lowercase();
             lower == "handoff_nonce"
                 || lower == "return_uri"
-                || (path == "/new" && (lower == "source" || lower == "git"))
+                || (is_new_path && (lower == "source" || lower == "git"))
         })
 }
 
