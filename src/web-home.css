@@ -119,13 +119,13 @@ body:has(.web-home) {
 .web-landing .web-setup { margin-top: 8px; }
 .web-landing .web-manage { width: 100%; }
 .web-landing .web-setup > summary {
-  display: grid;
-  place-items: center;
+  display: block;
   list-style: none;
   text-align: center;
+  line-height: 20px;
 }
 .web-landing .web-setup > summary::-webkit-details-marker { display: none; }
-.web-managing .web-setup > summary { justify-items: start; }
+.web-managing .web-setup > summary { text-align: left; }
 .web-sign-in:has(.web-setup[open]) .web-heading,
 .web-sign-in .web-entry:has(.web-setup[open]) > .web-primary,
 .web-sign-in .web-setup[open] > summary { display: none; }

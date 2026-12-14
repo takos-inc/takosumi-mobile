@@ -583,12 +583,32 @@ public final class WebHomeOperationTest {
             }
             assertTrue("Ambiguous native site identity", matches.size() <= 1);
             if (matches.size() == 1) {
-                systemBack(); // Dismiss only the trusted native menu.
+                dismissNativeMenu(label); // Dismiss only the trusted native menu.
                 return;
             }
             SystemClock.sleep(100);
         } while (SystemClock.elapsedRealtime() < end);
         throw new AssertionError("Actual site identity was not available in the native menu: " + label);
+    }
+
+    private void dismissNativeMenu(String label) {
+        // UiDevice.pressBack() can return false on Android 16 when dismissing a
+        // PopupMenu does not emit a window-state-changed event even though the
+        // menu actually closes. Verify dismissal directly instead.
+        device.pressBack();
+        long end = SystemClock.elapsedRealtime() + 5000;
+        while (SystemClock.elapsedRealtime() < end) {
+            boolean visible = false;
+            for (UiObject2 item : device.findObjects(By.text(label).pkg(TARGET))) {
+                if (!item.getVisibleBounds().isEmpty()) {
+                    visible = true;
+                    break;
+                }
+            }
+            if (!visible) return;
+            SystemClock.sleep(100);
+        }
+        throw new AssertionError("Trusted native menu did not dismiss after Back: " + label);
     }
 
     private void draft(String value, String expectedProfile) {
