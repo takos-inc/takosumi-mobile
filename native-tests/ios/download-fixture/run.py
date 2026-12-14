@@ -419,6 +419,18 @@ def command(argv, path, timeout=60, env=None, boot_status=False, trust_trace=Fal
     return path.read_text(errors="replace") if read_output else ""
 
 
+def list_runtimes_with_one_timeout_retry(out, timeout=120):
+    """List Simulator runtimes, retrying once if cold CoreSimulatorService boot stalls."""
+    argv = ["xcrun", "simctl", "list", "runtimes", "--json"]
+    try:
+        return json.loads(command(argv, out / "inventory.log", timeout=timeout))
+    except subprocess.TimeoutExpired as stalled:
+        (out / "inventory-stalled.txt").write_text(
+            f"first attempt: {stalled!r}\nnotes: {getattr(stalled, '__notes__', [])}\n")
+        time.sleep(5)
+        return json.loads(command(argv, out / "inventory-retry.log", timeout=timeout))
+
+
 def import_simulator_ca_with_one_timeout_retry(out, udid, ca, result):
     """Import the same root CA on this owned Simulator, retrying one timeout only."""
     argv = ["xcrun", "simctl", "keychain", udid, "add-root-cert", str(ca)]
@@ -750,14 +762,14 @@ def main():
             if len(checkout) != 2 or any(not re.fullmatch(r"[0-9a-f]{40}", value) for value in checkout):
                 raise RuntimeError("Missing checkout head/tree identity")
             result["checkout"] = {"head": checkout[0], "tree": checkout[1]}
-            inventory = json.loads(command(["xcrun", "simctl", "list", "runtimes", "--json"], out / "inventory.log"))
+            inventory = list_runtimes_with_one_timeout_retry(out)
             runtime, device_type = select_runtime(inventory)
             name = "sumi-download-" + str(uuid.uuid4())
-            udid = command(["xcrun", "simctl", "create", name, device_type, runtime], out / "create.log").strip()
+            udid = command(["xcrun", "simctl", "create", name, device_type, runtime], out / "create.log", timeout=120).strip()
             if str(uuid.UUID(udid)).upper() != udid.upper():
                 raise RuntimeError("Invalid created Simulator identity")
             result["simulator"] = {"udid": udid, "name": name, "runtime": runtime, "deviceType": device_type}
-            devices = json.loads(command(["xcrun", "simctl", "list", "devices", "--json"], out / "created.log"))
+            devices = json.loads(command(["xcrun", "simctl", "list", "devices", "--json"], out / "created.log", timeout=120))
             created_device = owned_device(devices, udid, name, runtime)
             save(out / "result.json", result)
             ca, cert, key = certificate(scratch)

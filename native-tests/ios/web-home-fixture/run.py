@@ -861,9 +861,9 @@ def failure_job_summary(data):
         result["category"] = "xctest_failure"
         # Only current public fixture assertion sites, never arbitrary
         # filenames, messages, titles, URLs or values from XCTest diagnostics.
-        allowed = {"15", "30", "44", "54", "55", "64", "77", "86", "96", "100", "111", "118",
-                   "124", "133", "139", "146", "150", "166", "168", "203", "207", "229", "231",
-                   "232", "237", "246", "249", "256", "259", "270", "277", "320"}
+        allowed = {"15", "24", "32", "46", "56", "57", "66", "79", "88", "101", "105", "116",
+                   "123", "129", "138", "144", "151", "155", "171", "173", "208", "212", "234",
+                   "236", "237", "242", "251", "254", "261", "264", "275", "282", "306", "341"}
         sources = []
         for line in text.splitlines():
             location, separator, _ = line.partition(f": error: {identity} : ")
@@ -1017,17 +1017,17 @@ def main():
                                          out / "kit-checkout.log").splitlines()
             require(len(dependency) == 2 and all(re.fullmatch(r"[0-9a-f]{40}", v) for v in dependency), "Invalid Kit checkout")
             result["kit"] = {"head": dependency[0], "tree": dependency[1]}
-            inventory = json.loads(runtime.command(["xcrun", "simctl", "list", "--json"], out / "inventory.log", timeout=20))
+            inventory = runtime.list_runtimes_with_one_timeout_retry(out)
             selected_runtime, device_type = runtime.select_runtime(inventory)
             name = "sumi-web-home-" + str(uuid.uuid4())
-            udid = runtime.command(["xcrun", "simctl", "create", name, device_type, selected_runtime], out / "create.log").strip()
+            udid = runtime.command(["xcrun", "simctl", "create", name, device_type, selected_runtime], out / "create.log", timeout=120).strip()
             require(str(uuid.UUID(udid)).upper() == udid.upper(), "Invalid created Simulator identity")
-            devices = json.loads(runtime.command(["xcrun", "simctl", "list", "devices", "--json"], out / "created.log", timeout=20))
+            devices = json.loads(runtime.command(["xcrun", "simctl", "list", "devices", "--json"], out / "created.log", timeout=120))
             created = runtime.owned_device(devices, udid, name, selected_runtime)
             result["simulator"] = {"udid": udid, "name": name, "runtime": selected_runtime, "deviceType": device_type}
             runtime.save(out / "result.json", result)
             ca, cert, key = runtime.certificate(scratch, localhost=True)
-            runtime.command(["xcrun", "simctl", "boot", udid], out / "boot.log", timeout=30)
+            runtime.command(["xcrun", "simctl", "boot", udid], out / "boot.log", timeout=60)
             runtime.command(["xcrun", "simctl", "bootstatus", udid, "-b"], out / "bootstatus.log", timeout=180, boot_status=True)
             runtime.import_simulator_ca_with_one_timeout_retry(out, udid, ca, result)
             runtime.command(["xcrun", "simctl", "install", udid, str(app)], out / "install.log", timeout=INSTALL_WAIT)

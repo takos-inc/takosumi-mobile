@@ -214,6 +214,13 @@ fn cancel_resume_checkpoint(stage: CancelResumeStage, outcome: Option<bool>) {
     #[cfg(not(target_os = "macos"))]
     let _ = (stage, outcome);
 }
+fn open_ready_bound() -> Duration {
+    #[cfg(target_os = "macos")]
+    if shell::real_site() {
+        return Duration::from_secs(60);
+    }
+    Duration::from_secs(20)
+}
 async fn resume_work(view: &impl Shell, observe_cancel: bool) -> Result<()> {
     if observe_cancel {
         cancel_resume_checkpoint(CancelResumeStage::ResumeEval, None);
@@ -226,7 +233,7 @@ async fn resume_work(view: &impl Shell, observe_cancel: bool) -> Result<()> {
     if observe_cancel {
         cancel_resume_checkpoint(CancelResumeStage::ResumeReady, None);
     }
-    let ready = ready(view,"[...document.querySelectorAll('.web-connection')].some(button=>button.querySelector('strong').textContent==='Work' && button.querySelector('small').textContent.includes('前の画面')) && !document.querySelector('.web-connection:disabled') && !document.querySelector('.web-error')").await;
+    let ready = ready_within(view,"[...document.querySelectorAll('.web-connection')].some(button=>button.querySelector('strong').textContent==='Work' && button.querySelector('small').textContent.includes('前の画面')) && !document.querySelector('.web-connection:disabled') && !document.querySelector('.web-error')", open_ready_bound()).await;
     if observe_cancel {
         cancel_resume_checkpoint(CancelResumeStage::ResumeReady, Some(ready.is_ok()));
     }
@@ -263,7 +270,7 @@ async fn open_saved(view: &impl Shell, app: &AppHandle, name: &str, count: usize
     // The tap sets the home's open lock synchronously. Wait on the UI for the
     // open to finish instead of polling native status, whose mutex an
     // in-flight open holds (that would stall the GTK main loop on Linux).
-    ready(view,"!document.querySelector('.web-connection:disabled') && !document.querySelector('.web-error')").await?;
+    ready_within(view,"!document.querySelector('.web-connection:disabled') && !document.querySelector('.web-error')", open_ready_bound()).await?;
     let status = browser_status(app)?;
     if status.as_array().is_some_and(|items| {
         items.len() == count

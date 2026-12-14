@@ -346,7 +346,7 @@ class Controls(unittest.TestCase):
     def test_failure_job_relay_is_after_final_save_and_never_replaces_refusal(self):
         identity = f"-[WebHomeUITests.WebHomeUITests {runner.METHOD}]"
         log = (f"Test Case '{identity}' started.\n"
-               f"/private/token/native-tests/ios/web-home-fixture/WebHomeUITests.swift:96: error: {identity} : private-value\n"
+               f"/private/token/native-tests/ios/web-home-fixture/WebHomeUITests.swift:101: error: {identity} : private-value\n"
                f"Test Case '{identity}' failed (171.686 seconds).\n")
         app, build, _ = self.app()
         proof = runner.bundle_proof(app, build)
@@ -451,22 +451,27 @@ class Controls(unittest.TestCase):
                     self.assertEqual(events[-3:], ["final-save", "relay", "refuse"])
                     record = json.loads(lines[0].split(" ", 1)[1])
                     self.assertEqual((record["category"], record["sourceLine"], record["started"], record["failed"], record["passed"]),
-                                     ("xctest_failure", 96, 1, 1, 0))
+                                     ("xctest_failure", 101, 1, 1, 0))
                     self.assertNotIn("private", lines[0])
 
     def test_failure_job_projection_is_closed_bounded_and_optional(self):
         identity = f"-[WebHomeUITests.WebHomeUITests {runner.METHOD}]"
         started = f"Test Case '{identity}' started.\n"
         failed = f"Test Case '{identity}' failed (1.000 seconds).\n"
-        location = f"/private/secret/native-tests/ios/web-home-fixture/WebHomeUITests.swift:166: error: {identity} : "
+        location = f"/private/secret/native-tests/ios/web-home-fixture/WebHomeUITests.swift:171: error: {identity} : "
         secret = "https://private.invalid/?token=secret UUID=11111111-1111-4111-8111-111111111111\n"
         data = (started + location + secret + failed).encode()
         known = runner.failure_job_summary(data)
         self.assertEqual((known["category"], known["sourceLine"], known["started"], known["failed"]),
-                         ("xctest_failure", 166, 1, 1))
+                         ("xctest_failure", 171, 1, 1))
         self.assertNotIn("secret", json.dumps(known))
-        actual_shape = (started + location.replace(":166:", ":86:") + secret + failed).encode()
-        self.assertEqual(runner.failure_job_summary(actual_shape)["sourceLine"], 86)
+        actual_shape = (started + location.replace(":171:", ":88:") + secret + failed).encode()
+        self.assertEqual(runner.failure_job_summary(actual_shape)["sourceLine"], 88)
+        source = Path(runner.__file__).with_name("WebHomeUITests.swift").read_text()
+        background_assertion = next(number for number, line in enumerate(source.splitlines(), 1)
+                                    if 'XCTFail("The whole App did not enter the background' in line)
+        background_shape = (started + location.replace(":171:", f":{background_assertion}:") + secret + failed).encode()
+        self.assertEqual(runner.failure_job_summary(background_shape)["sourceLine"], background_assertion)
         for bad in (None, "secret", b"", b"\xff", b"\x00", b"x" * (256 * 1024 + 1),
                     (started + failed.replace("1.000", "1..0")).encode(),
                     (started + failed.replace(runner.METHOD, "foreign")).encode()):
@@ -474,7 +479,7 @@ class Controls(unittest.TestCase):
                 unknown = runner.failure_job_summary(bad)
                 self.assertEqual(unknown["category"], "unknown")
                 self.assertIsNone(unknown["sourceLine"])
-        for bad in (location.replace(":166:", ":81:"), location.replace(":166:", ":999:"),
+        for bad in (location.replace(":171:", ":81:"), location.replace(":171:", ":999:"),
                     location.replace("WebHomeUITests.swift", "Other.swift"),
                     location + secret + location):
             record = runner.failure_job_summary((started + bad + secret + failed).encode())
@@ -519,7 +524,7 @@ class Controls(unittest.TestCase):
                 self.assertNotIn("private", output)
                 record = json.loads(output.split(" ", 1)[1])
                 if mode == "valid":
-                    self.assertEqual(record["sourceLine"], 166)
+                    self.assertEqual(record["sourceLine"], 171)
                 elif mode == "structured":
                     self.assertEqual((record["category"], record["started"], record["failed"], record["passed"]),
                                      ("post_xctest", 1, 0, 1))

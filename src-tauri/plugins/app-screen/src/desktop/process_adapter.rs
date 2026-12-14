@@ -1662,8 +1662,21 @@ impl Process {
             return Ok(reply);
         }
     }
+    fn open_wait() -> Duration {
+        // Heavy macOS third-party sites (Photopea ad-iframe churn) can delay
+        // CEF's UI thread past 20s before a reuse reply returns while the
+        // browser is still alive and making progress.
+        #[cfg(target_os = "macos")]
+        {
+            Duration::from_secs(60)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            Duration::from_secs(20)
+        }
+    }
     fn expect_open(&mut self, id: u64, key: &str) -> Result<()> {
-        self.expect_open_until(id, key, std::time::Instant::now() + Duration::from_secs(20))
+        self.expect_open_until(id, key, std::time::Instant::now() + Self::open_wait())
     }
     fn expect_open_until(
         &mut self,
@@ -1779,7 +1792,7 @@ impl Process {
             .checked_add(1)
             .ok_or(Error::InvalidRequest("Browser command limit reached."))?;
         let id = self.next;
-        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        let deadline = std::time::Instant::now() + Self::open_wait();
         // Windows: the browser raises its reused window before it replies;
         // pass it the foreground right the App holds while the home is used.
         #[cfg(windows)]

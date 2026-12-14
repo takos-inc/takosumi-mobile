@@ -2272,7 +2272,7 @@ jobs:
       - name: Actual App profiles, restart and clear (anonymous Photopea)
         if: ${{ !cancelled() && steps.app-build.outcome == 'success' }}
         timeout-minutes: 25
-        run: python3 -B native-tests/desktop/macos_browser_process.py --binary "$CARGO_TARGET_DIR/debug/takosumi-mobile" --browser "$RUNNER_TEMP/m1-fixture/takosumi-cef-browser-process.app/Contents/MacOS/takosumi-cef-browser-process" --guard "$CARGO_TARGET_DIR/debug/takosumi-browser-guard" --work "$RUNNER_TEMP" --site photopea --sample-shutdowns
+        run: python3 -B native-tests/desktop/macos_browser_process.py --binary "$CARGO_TARGET_DIR/debug/takosumi-mobile" --browser "$RUNNER_TEMP/m1-fixture/takosumi-cef-browser-process.app/Contents/MacOS/takosumi-cef-browser-process" --guard "$CARGO_TARGET_DIR/debug/takosumi-browser-guard" --work "$RUNNER_TEMP" --site photopea
       - name: Build the packaged macOS App fixture
         id: packaged-app-build
         if: ${{ !cancelled() && steps.app-build.outcome == 'success' && steps.product-app-bundle.outcome == 'success' }}
@@ -2293,7 +2293,7 @@ jobs:
       - name: Packaged App resolves its own browser, guard and runtime (anonymous Photopea)
         if: ${{ !cancelled() && steps.packaged-app-build.outcome == 'success' }}
         timeout-minutes: 25
-        run: python3 -B native-tests/desktop/macos_browser_process.py --packaged --binary "$M4_APP_BINARY" --work "$RUNNER_TEMP" --site photopea --sample-shutdowns
+        run: python3 -B native-tests/desktop/macos_browser_process.py --packaged --binary "$M4_APP_BINARY" --work "$RUNNER_TEMP" --site photopea
       # Each smoke's summary (with its `sandbox` and `descendants` records),
       # its top-level logs and the bundle manifests: text only, no binary.
       - name: Keep the smoke summaries

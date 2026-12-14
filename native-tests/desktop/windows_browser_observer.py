@@ -1063,8 +1063,8 @@ class Observer:
         with open(self.data / name, "rb") as source:
             return json.loads(source.read(4 * 1024 * 1024))
 
-    def marker(self, name):
-        deadline = time.monotonic() + MARKER_WAIT
+    def marker(self, name, wait=MARKER_WAIT):
+        deadline = time.monotonic() + wait
         while time.monotonic() < deadline:
             # Markers are written non-atomically: an incomplete file is not yet
             # ready (nor, on Windows, one its writer still holds exclusively).

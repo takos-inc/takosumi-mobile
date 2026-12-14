@@ -1838,9 +1838,10 @@ class RunnerTests(unittest.TestCase):
                      '--work "$RUNNER_TEMP" --site ')
         packaged = ('run: python3 -B native-tests/desktop/macos_browser_process.py --packaged '
                     '--binary "$M4_APP_BINARY" --work "$RUNNER_TEMP" --site ')
-        # Both Photopea flows opt into scheduling-perturbing diagnostics.
-        self.assertEqual(flows, [unbundled + "excalidraw", unbundled + "photopea --sample-shutdowns",
-                                 packaged + "excalidraw", packaged + "photopea --sample-shutdowns"])
+        # Normal CI runs omit --sample-shutdowns so /usr/bin/sample does not
+        # suspend CefShutdown and trigger Chromium's TeardownWatchdog.
+        self.assertEqual(flows, [unbundled + "excalidraw", unbundled + "photopea",
+                                 packaged + "excalidraw", packaged + "photopea"])
 
     def test_the_macos_job_runs_the_guard_and_the_adapter_with_the_bundle(self):
         """M2: cef-macos runs every macOS guard self-test, then the adapter's
