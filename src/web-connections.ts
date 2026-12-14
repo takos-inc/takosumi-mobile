@@ -1,3 +1,8 @@
+import {
+  parseTakosumiInstallHandoffUrl,
+  type TakosumiInstallHandoff,
+} from "@takosjp/mobile-kit";
+
 /** Shell preferences only. Web sessions remain in the engine's cookie store. */
 export interface WebConnection {
   readonly origin: string;
@@ -163,6 +168,52 @@ export function webHomeRequest(connection: WebConnection) {
     profile,
     scope: connectionKey(checked),
     resume: true,
+    webHome: true,
+  } as const;
+}
+
+/**
+ * Validates and normalizes `handoff.targetHostUrl` as a WebHome origin.
+ * Returns `undefined` when the handoff omitted a target host (`takosumi://install`),
+ * or throws when `targetHostUrl` is not a valid public https WebHome origin.
+ */
+export function webHomeInstallHostOrigin(handoff: TakosumiInstallHandoff): string | undefined {
+  if (!handoff.targetHostUrl) return undefined;
+  return connectionOrigin(handoff.targetHostUrl);
+}
+
+/**
+ * Builds an explicit, non-resuming WebHome open request for a validated
+ * `/install?...` handoff on `connection`'s isolated profile.
+ *
+ * Refuses cross-origin mismatches when `handoff.targetHostUrl` names a host,
+ * and re-validates the final `${origin}${installPath}` URL against the strict
+ * 9-parameter whitelist so arbitrary non-`/install` paths can never be opened.
+ */
+export function webHomeInstallRequest(
+  connection: WebConnection,
+  handoff: TakosumiInstallHandoff,
+) {
+  const checked = webConnection(connection.origin, connection.name, connection.profile);
+  const requestedOrigin = webHomeInstallHostOrigin(handoff);
+  if (requestedOrigin && requestedOrigin !== checked.origin) {
+    throw new Error(`このインストール要求は ${requestedOrigin} 向けです。`);
+  }
+  const candidateUrl = `${checked.origin}${handoff.installPath}`;
+  if (!handoff.installPath.startsWith("/install?")) {
+    throw new Error("インストール要求のURLを確認できませんでした。");
+  }
+  const verified = parseTakosumiInstallHandoffUrl(candidateUrl);
+  if (!verified || verified.targetHostUrl !== checked.origin || verified.installPath !== handoff.installPath) {
+    throw new Error("インストール要求のURLを確認できませんでした。");
+  }
+  return {
+    key: connectionKey(checked),
+    url: `${checked.origin}${verified.installPath}`,
+    title: checked.name,
+    profile: checked.profile,
+    scope: connectionKey(checked),
+    resume: false,
     webHome: true,
   } as const;
 }

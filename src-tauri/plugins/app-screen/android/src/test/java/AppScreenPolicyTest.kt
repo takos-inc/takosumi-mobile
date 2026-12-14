@@ -36,6 +36,31 @@ class AppScreenPolicyTest {
     }
 
     @Test
+    fun webHomeInstallHandoffMatchesSharedTableAndPersistsSiteRoot() {
+        val cases = JSONObject(listOf(File("../web-home-install-cases.json"), File("web-home-install-cases.json"))
+            .first { it.isFile }.readText()).getJSONArray("cases")
+        val profile = "11111111-1111-4111-8111-111111111111"
+        for (index in 0 until cases.length()) {
+            val item = cases.getJSONObject(index)
+            val url = item.getString("url")
+            val valid = item.getBoolean("valid")
+            assertEquals(url, valid, ScreenRequest.isWebHomeInstallUrl(url))
+            if (valid) {
+                val origin = AppScreenRules.originOf(url)!!
+                val key = ScreenRequest.webHomeKey(url, profile)
+                assertEquals("web-home:$profile:$origin", key)
+                val open = ScreenRequest(key, url, "Takosumi", webHome = true, profile = profile, resume = false)
+                assertTrue(url, open.hasConsistentProfile())
+                assertEquals("$origin/", open.webHomeRootUrl())
+                assertEquals("$origin/", open.persisted().url)
+                assertEquals("$origin/", open.toJson().getString("url"))
+                val resumed = open.copy(resume = true)
+                assertEquals(false, resumed.hasConsistentProfile())
+            }
+        }
+    }
+
+    @Test
     fun clearingWebHomeMetadataPreservesOtherProfilesAndLegacyPreferences() {
         val context = org.robolectric.RuntimeEnvironment.getApplication()
         val profile = "11111111-1111-4111-8111-111111111111"

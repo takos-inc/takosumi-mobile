@@ -101,8 +101,11 @@ internal data class ScreenRequest(
 ) {
     val appOrigin: String? get() = AppScreenRules.originOf(url)
 
+    fun webHomeRootUrl(): String? =
+        if (webHome) AppScreenRules.originOf(url)?.let { "$it/" } else null
+
     fun hasConsistentProfile(): Boolean =
-        if (webHome) isWebHomeUrl(url) && key == webHomeKey(url, profile)
+        if (webHome) (isWebHomeUrl(url) || (!resume && isWebHomeInstallUrl(url))) && key == webHomeKey(url, profile)
         else if (profile == AppScreenProfiles.SHARED) !key.startsWith("web-home:") && !key.startsWith("app-home:")
         else isIsolatedAppHome(key, profile, scope)
 
@@ -114,9 +117,13 @@ internal data class ScreenRequest(
      * What is kept beyond this launch (task restore, shortcuts): the declared
      * app only as a label, never its links, so an app the operator stops
      * trusting is not opened from a stale copy; the bar then asks the shell,
-     * which reads the current declaration.
+     * which reads the current declaration. For Web homes, always persist the
+     * site root `/` rather than a one-shot `/install` handoff URL.
      */
-    fun persisted(): ScreenRequest = copy(client = client?.let { BannerClient(it.name, verified = false) })
+    fun persisted(): ScreenRequest = copy(
+        url = webHomeRootUrl() ?: url,
+        client = client?.let { BannerClient(it.name, verified = false) },
+    )
 
     fun toJson(): JSONObject = persisted().let { kept ->
         JSONObject()
@@ -151,6 +158,9 @@ internal data class ScreenRequest(
         fun isWebHomeUrl(raw: String): Boolean =
             AppScreenPolicy.isLaunchable(raw) &&
                 raw == "${AppScreenRules.originOf(raw)}/"
+
+        fun isWebHomeInstallUrl(raw: String): Boolean =
+            AppScreenPolicy.isLaunchable(raw) && AppScreenRules.isWebHomeInstallUrl(raw)
 
         const val SCOPE_MAX_LENGTH = 512
 

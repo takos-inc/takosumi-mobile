@@ -92,6 +92,10 @@ private final class PushCenterDelegate: NSObject, UNUserNotificationCenterDelega
     ) {
         if notification.request.trigger is UNPushNotificationTrigger {
             PushPlugin.instance?.received(notification.request.content.userInfo)
+            // Remote Takosumi pushes must present foreground banners directly;
+            // forwarding to tauri-plugin-notification suppresses remote banners.
+            completionHandler([.banner, .list, .sound])
+            return
         }
         if let forwarded = forwarded,
            forwarded.responds(to: #selector(UNUserNotificationCenterDelegate.userNotificationCenter(_:willPresent:withCompletionHandler:))) {

@@ -1,0 +1,145 @@
+{
+  "description": "Shared /install handoff URL validation rules for WebHome opens (resume must be false). Tested in Rust (models.rs), Swift (AppScreenPolicy.swift), Kotlin (AppScreenLaunch.kt), and TypeScript (tests/web-home-install-handoff.test.ts).",
+  "cases": [
+    {
+      "url": "https://app.takosumi.com/install?source=yurucommu",
+      "valid": true
+    },
+    {
+      "url": "https://app.takosumi.com/install?git=https%3A%2F%2Fgithub.com%2Ftakos-inc%2Fyurucommu.git&ref=v1.0.0&sourcePath=deploy%2Fcloudflare&path=tofu&name=Yurucommu&product=yurucommu&return_uri=yurucommu%3A%2F%2Fconnect&handoff_nonce=abcdefghijklmnop1234",
+      "valid": true
+    },
+    {
+      "url": "https://sumi.example:8443/install?source=yurumeet&product=yurumeet&return_uri=yurume%3A%2F%2Fconnect&handoff_nonce=nonce_1234567890ABCD",
+      "valid": true
+    },
+    {
+      "url": "https://app.takosumi.com/install?source=takos&product=takos&return_uri=takos%3A%2F%2Fconnect",
+      "valid": true
+    },
+    {
+      "url": "https://app.takosumi.com/install?source=demo&sourcePath=.&path=.&product=demo&return_uri=https%3A%2F%2Fdemo.example%2Fconnect",
+      "valid": true
+    },
+    {
+      "url": "https://app.takosumi.com/",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install?",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install/?source=yurucommu",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install/extra?source=yurucommu",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/new?source=yurucommu",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install?source=yurucommu#frag",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install?source=yurucommu&extra=1",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install?source=yurucommu&var.secret=x",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install?source=a&source=b",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install?source=a&git=https%3A%2F%2Fexample.com%2Fa.git",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install?name=OnlyName",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install?source=a&product=yurucommu",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install?source=a&return_uri=yurucommu%3A%2F%2Fconnect",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install?source=a&handoff_nonce=abcdefghijklmnop1234",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install?source=a&product=yurucommu&return_uri=yurucommu%3A%2F%2Fconnect&handoff_nonce=short",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install?source=a&product=Yurucommu&return_uri=yurucommu%3A%2F%2Fconnect",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install?source=a&product=yurucommu&return_uri=javascript%3A%2F%2Fx%2F%250Aalert%281%29",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install?source=a&product=yurucommu&return_uri=takosumi%3A%2F%2Fconnect",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install?source=a&product=yurucommu&return_uri=http%3A%2F%2Fyurucommu.example%2Fconnect",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install?source=a&product=yurucommu&return_uri=yurucommu%3A%2F%2Fconnect%3Finjected%3D1",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install?source=a&sourcePath=..%2Fsecret",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install?source=a&path=%2Fetc%2Fpasswd",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install?source=a&sourcePath=.%2Fdeploy",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install?source=a&path=deploy%5Csub",
+      "valid": false
+    },
+    {
+      "url": "http://app.takosumi.com/install?source=yurucommu",
+      "valid": false
+    },
+    {
+      "url": "https://user:pass@app.takosumi.com/install?source=yurucommu",
+      "valid": false
+    },
+    {
+      "url": "https://ipc.localhost/install?source=yurucommu",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install?source=%20leading",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install?source=a%0Ab",
+      "valid": false
+    }
+  ]
+}

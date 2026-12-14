@@ -1,7 +1,20 @@
-import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js";
+import type { TakosumiInstallHandoff } from "@takosjp/mobile-kit";
 import {
-  CONNECTIONS_KEY, OFFICIAL_TAKOSUMI_ORIGIN, connectionKey, inspectWebConnections, newWebConnection, type WebConnection,
+  CONNECTIONS_KEY,
+  OFFICIAL_TAKOSUMI_ORIGIN,
+  connectionKey,
+  inspectWebConnections,
+  newWebConnection,
+  webHomeInstallHostOrigin,
+  webHomeInstallRequest,
+  type WebConnection,
 } from "./web-connections.ts";
+import {
+  installHandoffProductLabel,
+  installHandoffSourceLabel,
+  type ParsedInstallHandoffDeepLink,
+} from "./install-handoff.ts";
 import { BrowserRecoveryRequired } from "./web-profile-recovery.ts";
 import type { BootstrapStage } from "./fixture-bootstrap.ts";
 import {
@@ -14,10 +27,12 @@ import {
 const LAST_OPENED_CONNECTION_KEY = "takosumi.last-opened-connection.v1";
 
 export function WebHome(props: {
-  readonly open: (connection: WebConnection) => Promise<void>;
+  readonly open: (connection: WebConnection, installHandoff?: TakosumiInstallHandoff) => Promise<void>;
   readonly clearData?: (connection: WebConnection) => Promise<void>;
   readonly recover?: (connection: WebConnection, ticket: BrowserRecoveryRequired) => Promise<void>;
   readonly permissionPrompts?: WebPermissionPrompts;
+  readonly installHandoff?: ParsedInstallHandoffDeepLink;
+  readonly dismissInstallHandoff?: () => void;
   readonly storage?: Pick<Storage, "getItem" | "setItem">;
   readonly allowLegacyMobile?: boolean;
   readonly appHomeHref?: string;
@@ -41,6 +56,7 @@ export function WebHome(props: {
   const [recovery, setRecovery] = createSignal<{ connection: WebConnection; ticket: BrowserRecoveryRequired }>();
   const [pendingPermissions, setPendingPermissions] = createSignal<readonly PendingPermission[]>([]);
   const [answering, setAnswering] = createSignal<string>();
+  const [selectedHandoffKey, setSelectedHandoffKey] = createSignal<string>();
   let setupDetails: HTMLDetailsElement | undefined;
   let alternateHeading: HTMLHeadingElement | undefined;
   let managementHeading: HTMLHeadingElement | undefined;
@@ -150,25 +166,59 @@ export function WebHome(props: {
     }
   }
 
-  async function open(connection: WebConnection) {
-    if (locked()) return;
+  async function open(connection: WebConnection, installHandoff?: TakosumiInstallHandoff): Promise<boolean> {
+    if (locked()) return false;
     if (setupDetails) setupDetails.open = false;
     setManaging(false);
     setError("");
     setStatus("");
     setRecovery(undefined);
+    if (installHandoff) {
+      try {
+        webHomeInstallRequest(connection, installHandoff);
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : "インストール要求の接続先を確認してください。");
+        return false;
+      }
+    }
     setOpening(connectionKey(connection));
     try {
-      await props.open(connection);
+      await props.open(connection, installHandoff);
       rememberLastOpened(connectionKey(connection));
+      return true;
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "接続先を開けませんでした。");
       if (cause instanceof BrowserRecoveryRequired &&
         cause.profile === connection.profile && cause.key === connectionKey(connection)) {
         setRecovery({ connection, ticket: cause });
       }
+      return false;
     } finally {
       setOpening(undefined);
+    }
+  }
+
+  async function openInstallHandoff(connection: WebConnection, handoff: TakosumiInstallHandoff) {
+    const opened = await open(connection, handoff);
+    if (opened) props.dismissInstallHandoff?.();
+  }
+
+  function addAndOpenInstallHandoff(origin: string, handoff: TakosumiInstallHandoff) {
+    if (!connectionsLoaded() || locked()) return;
+    setError("");
+    setRecovery(undefined);
+    try {
+      const next = connections();
+      if (next.length >= 32) throw new Error("接続先は32件まで保存できます。");
+      const title = origin === OFFICIAL_TAKOSUMI_ORIGIN ? "Takosumi" : originHost(origin);
+      const connection = newWebConnection(next, origin, title);
+      webHomeInstallRequest(connection, handoff);
+      if (save([...next, connection])) {
+        if (setupDetails) setupDetails.open = false;
+        void openInstallHandoff(connection, handoff);
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "接続先を確認してください。");
     }
   }
 
@@ -306,6 +356,164 @@ export function WebHome(props: {
         </header>
       </Show>
       <section class="web-entry" aria-label="ログイン先">
+        <Show when={props.installHandoff}>{(incoming) => (
+          <Show when={incoming().ok ? incoming() : undefined} fallback={
+            <section class="web-handoff" role="alert" aria-label="インストール要求のエラー">
+              <h2>インストール要求を開けません</h2>
+              <p class="web-note">
+                リンクの形式を確認できませんでした。信頼できるアプリからもう一度開いてください。
+              </p>
+              <div class="web-handoff-actions">
+                <button type="button" class="web-secondary" disabled={locked()}
+                  onClick={() => props.dismissInstallHandoff?.()}>
+                  閉じる
+                </button>
+              </div>
+            </section>
+          }>{(valid) => {
+            const handoff = () => (valid() as Extract<ParsedInstallHandoffDeepLink, { readonly ok: true }>).handoff;
+            const hostCheck = createMemo(() => {
+              try {
+                return { ok: true as const, origin: webHomeInstallHostOrigin(handoff()) };
+              } catch (cause) {
+                return {
+                  ok: false as const,
+                  message: cause instanceof Error ? cause.message : "安全な https の Takosumi ホストを指定してください。",
+                };
+              }
+            });
+            const matching = createMemo(() => {
+              const check = hostCheck();
+              if (!check.ok) return [] as readonly WebConnection[];
+              return check.origin
+                ? connections().filter((item) => item.origin === check.origin)
+                : connections();
+            });
+            const selectedConnection = createMemo(() => {
+              const list = matching();
+              if (!list.length) return undefined;
+              const chosen = selectedHandoffKey();
+              return list.find((item) => connectionKey(item) === chosen)
+                ?? list.find((item) => connectionKey(item) === lastOpened())
+                ?? list[0];
+            });
+            const createOrigin = createMemo(() => {
+              const check = hostCheck();
+              if (!check.ok) return undefined;
+              return check.origin ?? OFFICIAL_TAKOSUMI_ORIGIN;
+            });
+            const productLabel = createMemo(() => installHandoffProductLabel(handoff()));
+            return (
+              <section class="web-handoff" aria-label="アプリのインストール要求">
+                <h2>アプリのインストール要求</h2>
+                <p class="web-note">
+                  内容を確認してからインストール画面を開いてください。自動ではインストールされません。
+                </p>
+                <dl class="web-handoff-facts">
+                  <dt>対象</dt>
+                  <dd>{installHandoffSourceLabel(handoff())}</dd>
+                  <Show when={handoff().name && (handoff().git ?? handoff().source)}>
+                    {(sourceValue) => (
+                      <>
+                        <dt>取得元</dt>
+                        <dd>{sourceValue()}</dd>
+                      </>
+                    )}
+                  </Show>
+                  <Show when={handoff().sourcePath}>
+                    {(sourcePath) => (
+                      <>
+                        <dt>ソースパス</dt>
+                        <dd>{sourcePath()}</dd>
+                      </>
+                    )}
+                  </Show>
+                  <Show when={handoff().path}>
+                    {(modulePath) => (
+                      <>
+                        <dt>構成パス</dt>
+                        <dd>{modulePath()}</dd>
+                      </>
+                    )}
+                  </Show>
+                  <Show when={handoff().ref}>
+                    {(gitRef) => (
+                      <>
+                        <dt>バージョン</dt>
+                        <dd>{gitRef()}</dd>
+                      </>
+                    )}
+                  </Show>
+                  <Show when={productLabel()}>
+                    {(label) => (
+                      <>
+                        <dt>戻り先アプリ</dt>
+                        <dd>{label()}（準備ができたら戻って接続します）</dd>
+                      </>
+                    )}
+                  </Show>
+                  <dt>接続先</dt>
+                  <dd>
+                    {hostCheck().ok
+                      ? ((hostCheck() as { readonly ok: true; readonly origin?: string }).origin
+                        ?? selectedConnection()?.origin
+                        ?? OFFICIAL_TAKOSUMI_ORIGIN)
+                      : handoff().targetHostUrl}
+                  </dd>
+                </dl>
+                <Show when={hostCheck().ok} fallback={
+                  <p class="web-error" role="alert">
+                    {(hostCheck() as { readonly ok: false; readonly message: string }).message}
+                  </p>
+                }>
+                  <Show when={matching().length > 1}>
+                    <label for="handoff-connection-select">インストール先の接続先</label>
+                    <select id="handoff-connection-select" class="web-handoff-select"
+                      value={selectedConnection() ? connectionKey(selectedConnection()!) : ""}
+                      disabled={locked()}
+                      onChange={(event) => setSelectedHandoffKey(event.currentTarget.value)}>
+                      <For each={matching()}>{(item) => (
+                        <option value={connectionKey(item)}>
+                          {item.name}（{originHost(item.origin)}）
+                        </option>
+                      )}</For>
+                    </select>
+                  </Show>
+                  <Show when={!matching().length && createOrigin()}>{(origin) => (
+                    <Show when={connectionsLoaded() && connections().length < 32} fallback={
+                      <p class="web-error" role="alert">
+                        新しい接続先を保存できないため、インストール画面を開けません。
+                      </p>
+                    }>
+                      <p class="web-note">
+                        {originHost(origin())} はまだ保存されていません。新しいログイン領域を作成してインストール画面を開きます。
+                      </p>
+                    </Show>
+                  )}</Show>
+                </Show>
+                <div class="web-handoff-actions">
+                  <Show when={hostCheck().ok && selectedConnection()}>{(target) => (
+                    <button type="button" class="web-primary" disabled={locked()}
+                      onClick={() => void openInstallHandoff(target(), handoff())}>
+                      {opening() === connectionKey(target()) ? "開いています…" : "インストール画面を開く"}
+                    </button>
+                  )}</Show>
+                  <Show when={hostCheck().ok && !matching().length && createOrigin() &&
+                    connectionsLoaded() && connections().length < 32}>
+                    <button type="button" class="web-primary" disabled={locked()}
+                      onClick={() => addAndOpenInstallHandoff(createOrigin()!, handoff())}>
+                      {originHost(createOrigin()!)}を追加して開く
+                    </button>
+                  </Show>
+                  <button type="button" class="web-primary web-secondary" disabled={locked()}
+                    onClick={() => props.dismissInstallHandoff?.()}>
+                    キャンセル
+                  </button>
+                </div>
+              </section>
+            );
+          }}</Show>
+        )}</Show>
         <Show when={firstSignIn()}>
           <button class="web-primary" type="button" disabled={locked()}
             ref={(element) => { loginButton = element; }} onClick={() => addConnection(OFFICIAL_TAKOSUMI_ORIGIN, "Takosumi")}>

@@ -152,7 +152,7 @@ test("the product bridge and same controller recover rejected initialization onl
       scan: noCall, Format: { QRCode: "QR_CODE" }, checkPermissions: noCall, requestPermissions: noCall, authenticate: noCall, writeText: noCall,
     };
     const keys = Object.keys(ports);
-    const bridgeFactory = new Function("ports", `const { ${keys.join(", ")} } = ports; ${compile(section(nativeSource, "export function createProductNativeBridge()" )).replace("export function", "function")}; return createProductNativeBridge;`)(ports) as () => NativeBridge;
+    const bridgeFactory = new Function("ports", `const { ${keys.join(", ")} } = ports; ${compile(section(nativeSource, "export function createGuardedTauriFetch(")).replaceAll("export function", "function")}; return createProductNativeBridge;`)(ports) as () => NativeBridge;
     console.error = (...args: unknown[]) => { traces.push(args); };
     const bridge = bridgeFactory();
     const options = shellOptions(bridge, {} as ReturnType<typeof createPushManager>);

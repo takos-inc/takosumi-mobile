@@ -184,3 +184,70 @@ export function installHandoffProductLabel(
 ): string | undefined {
   return handoff.product ? takosumiAppProductLabel(handoff.product) : undefined;
 }
+
+export interface WebHomeDeepLinkSource {
+  readonly getCurrent: () => Promise<readonly string[] | null | undefined>;
+  readonly onOpenUrl: (
+    handler: (urls: readonly string[]) => void,
+  ) => Promise<() => void>;
+}
+
+/**
+ * Wires Tauri `plugin-deep-link` (`getCurrent()` + `onOpenUrl()`) into the
+ * Shared Web Home so incoming `https://<host>/install?...` Universal Links /
+ * App Links and `takosumi://install?...` links are validated through
+ * `parseInstallHandoffDeepLink` instead of being dropped.
+ *
+ * Non-`/install` URLs are ignored. Duplicate delivery of the exact same URL
+ * during cold startup (`getCurrent()` racing with initial `onOpenUrl()`) is
+ * deduplicated while still allowing the same link to be tapped again later.
+ */
+export async function subscribeWebHomeInstallHandoff(
+  deepLink: WebHomeDeepLinkSource,
+  onInstallHandoff: (result: ParsedInstallHandoffDeepLink) => void,
+  options: { readonly isPending?: () => boolean } = {},
+): Promise<() => void> {
+  let disposed = false;
+  let lastRawUrl: string | undefined;
+  let initialSeen = new Set<string>();
+  let unlisten: (() => void) | undefined;
+
+  const deliver = (urls: readonly string[] | null | undefined, fromCurrent: boolean) => {
+    if (disposed || !urls?.length) return;
+    for (const raw of urls) {
+      if (typeof raw !== "string") continue;
+      const parsed = parseInstallHandoffDeepLink(raw);
+      if (!parsed) continue;
+      if (fromCurrent && initialSeen.has(raw)) continue;
+      if (!fromCurrent) initialSeen.add(raw);
+      if (raw === lastRawUrl && options.isPending?.()) continue;
+      lastRawUrl = raw;
+      onInstallHandoff(parsed);
+      return;
+    }
+  };
+
+  try {
+    const release = await deepLink.onOpenUrl((urls) => deliver(urls, false));
+    if (disposed) {
+      release();
+      return () => {};
+    }
+    unlisten = release;
+  } catch {
+    /* Live deep-link listener unavailable; still inspect getCurrent(). */
+  }
+
+  try {
+    const current = await deepLink.getCurrent();
+    deliver(current, true);
+  } catch {
+    /* Cold-launch deep link unavailable outside mobile/deep-link runtime. */
+  }
+
+  return () => {
+    disposed = true;
+    unlisten?.();
+    unlisten = undefined;
+  };
+}

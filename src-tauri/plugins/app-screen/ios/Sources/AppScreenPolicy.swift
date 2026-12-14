@@ -337,8 +337,13 @@ enum AppScreenPolicy {
     }
 
     static func webHomeKey(_ url: String, profile: String) -> String? {
-        guard isWebHomeURL(url), let origin = origin(of: url) else { return nil }
+        guard (isWebHomeURL(url) || isWebHomeInstallURL(url)), let origin = origin(of: url) else { return nil }
         return profile == "shared" ? "web-home:\(origin)" : "web-home:\(profile):\(origin)"
+    }
+
+    static func webHomeRootURL(_ raw: String) -> String? {
+        guard (isWebHomeURL(raw) || isWebHomeInstallURL(raw)), let origin = origin(of: raw) else { return nil }
+        return origin + "/"
     }
 
     static func canClearProfile(_ profile: String, key: String) -> Bool {
@@ -359,6 +364,151 @@ enum AppScreenPolicy {
     static func isWebHomeURL(_ raw: String) -> Bool {
         guard isLaunchable(raw), let origin = origin(of: raw) else { return false }
         return raw == origin + "/"
+    }
+
+    private static let installHandoffMaxLength = 4_096
+    private static let allowedInstallParams: Set<String> = [
+        "source", "git", "ref", "sourcePath", "path", "name", "product", "return_uri", "handoff_nonce",
+    ]
+    private static let unsafeReturnURISchemes: Set<String> = [
+        "javascript", "data", "vbscript", "blob", "file", "about", "filesystem", "view-source",
+        "http", "intent", "content", "mailto", "tel", "sms", "facetime",
+        "itms", "itms-apps", "itms-services", "market", "app-settings", "prefs", "shortcuts",
+        "ftp", "ws", "wss", "takosumi", "web+takosumi",
+    ]
+
+    private static func hasUnsafeInstallBytes(_ value: String) -> Bool {
+        value.unicodeScalars.contains { $0.value <= 0x1F || $0.value == 0x7F }
+    }
+
+    private static func isCanonicalRepoDirPath(_ value: String) -> Bool {
+        if value.isEmpty || value.trimmingCharacters(in: .whitespacesAndNewlines) != value ||
+            value.utf8.count > 1_024 || value.hasPrefix("/") || value.hasPrefix("./") ||
+            value.hasSuffix("/") || value.contains("\\") || value.contains("\0") {
+            return false
+        }
+        let bytes = Array(value.utf8)
+        if bytes.count >= 2 && ((bytes[0] >= 65 && bytes[0] <= 90) || (bytes[0] >= 97 && bytes[0] <= 122)) && bytes[1] == 58 {
+            return false
+        }
+        if value == "." { return true }
+        return !value.split(separator: "/", omittingEmptySubsequences: false).contains {
+            $0.isEmpty || $0 == "." || $0 == ".."
+        }
+    }
+
+    private static func isValidHandoffProduct(_ value: String) -> Bool {
+        guard !value.isEmpty, value.utf8.count <= 64,
+              value.trimmingCharacters(in: .whitespacesAndNewlines) == value,
+              let first = value.unicodeScalars.first,
+              (first.value >= 97 && first.value <= 122) || (first.value >= 48 && first.value <= 57) else {
+            return false
+        }
+        return value.unicodeScalars.allSatisfy { scalar in
+            (scalar.value >= 97 && scalar.value <= 122) ||
+                (scalar.value >= 48 && scalar.value <= 57) ||
+                scalar == "." || scalar == "_" || scalar == ":" || scalar == "-"
+        }
+    }
+
+    private static func isValidHandoffNonce(_ value: String) -> Bool {
+        guard (16...128).contains(value.utf8.count),
+              value.trimmingCharacters(in: .whitespacesAndNewlines) == value else {
+            return false
+        }
+        return value.unicodeScalars.allSatisfy { scalar in
+            (scalar.value >= 65 && scalar.value <= 90) ||
+                (scalar.value >= 97 && scalar.value <= 122) ||
+                (scalar.value >= 48 && scalar.value <= 57) ||
+                scalar == "." || scalar == "_" || scalar == "-"
+        }
+    }
+
+    private static func isValidHandoffReturnURI(_ value: String) -> Bool {
+        guard !value.isEmpty, value.utf8.count <= 2_048,
+              value.trimmingCharacters(in: .whitespacesAndNewlines) == value,
+              !hasUnsafeInstallBytes(value),
+              let url = URL(string: value),
+              let scheme = url.scheme?.lowercased(),
+              !scheme.isEmpty,
+              !unsafeReturnURISchemes.contains(scheme),
+              !hasUserInfo(url), !hasRawUserInfo(value),
+              !value.contains("?"), !value.contains("#") else {
+            return false
+        }
+        guard let first = scheme.unicodeScalars.first, first.value >= 97 && first.value <= 122,
+              scheme.unicodeScalars.allSatisfy({
+                  ($0.value >= 97 && $0.value <= 122) || ($0.value >= 48 && $0.value <= 57) ||
+                      $0 == "+" || $0 == "." || $0 == "-"
+              }) else {
+            return false
+        }
+        if scheme == "https" {
+            return !(url.host ?? "").isEmpty
+        }
+        guard let sep = value.range(of: "://") else { return false }
+        let prefix = value[..<sep.lowerBound].lowercased()
+        let rest = value[sep.upperBound...]
+        guard prefix == scheme, !rest.isEmpty else { return false }
+        return !(url.host ?? "").isEmpty || !url.path.drop(while: { $0 == "/" }).isEmpty
+    }
+
+    /// Strictly validates a same-origin Takosumi `/install?...` handoff URL
+    /// against the 9-parameter whitelist. Allowed on WebHome opens only when
+    /// `resume == false`.
+    static func isWebHomeInstallURL(_ raw: String) -> Bool {
+        guard !raw.isEmpty, raw.utf8.count <= installHandoffMaxLength,
+              raw.trimmingCharacters(in: .whitespacesAndNewlines) == raw,
+              !hasUnsafeInstallBytes(raw),
+              isLaunchable(raw),
+              !raw.contains("#"),
+              encodedPath(raw) == "/install",
+              let question = raw.firstIndex(of: "?") else {
+            return false
+        }
+        let query = raw[raw.index(after: question)...]
+        guard !query.isEmpty else { return false }
+        var seen: Set<String> = []
+        var hasSource = false
+        var hasGit = false
+        var hasProduct = false
+        var hasReturnURI = false
+        var hasNonce = false
+        for pair in query.split(separator: "&", omittingEmptySubsequences: true) {
+            let parts = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+            guard let key = decodeQueryPart(String(parts[0])),
+                  let value = decodeQueryPart(parts.count > 1 ? String(parts[1]) : "") else {
+                return false
+            }
+            guard allowedInstallParams.contains(key), seen.insert(key).inserted else { return false }
+            guard !value.isEmpty, value.utf8.count <= installHandoffMaxLength,
+                  value.trimmingCharacters(in: .whitespacesAndNewlines) == value,
+                  !hasUnsafeInstallBytes(value) else {
+                return false
+            }
+            switch key {
+            case "source": hasSource = true
+            case "git": hasGit = true
+            case "ref", "name": break
+            case "sourcePath", "path":
+                guard isCanonicalRepoDirPath(value) else { return false }
+            case "product":
+                guard isValidHandoffProduct(value) else { return false }
+                hasProduct = true
+            case "return_uri":
+                guard isValidHandoffReturnURI(value) else { return false }
+                hasReturnURI = true
+            case "handoff_nonce":
+                guard isValidHandoffNonce(value) else { return false }
+                hasNonce = true
+            default:
+                return false
+            }
+        }
+        if hasSource == hasGit { return false }
+        if hasProduct != hasReturnURI { return false }
+        if hasNonce && !hasProduct { return false }
+        return true
     }
 
     static func isInScreen(_ rawUrl: String, origins: AppScreenOrigins?) -> Bool {

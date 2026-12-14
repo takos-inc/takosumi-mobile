@@ -242,9 +242,10 @@ class AppScreenPlugin(private val activity: Activity) : Plugin(activity) {
             invoke.reject("Only https URLs can be opened in an app screen.")
             return null
         }
-        if (args.webHome && (!ScreenRequest.isWebHomeUrl(args.url) || args.client != null ||
+        if (args.webHome && (!(ScreenRequest.isWebHomeUrl(args.url) ||
+                (!args.resume && ScreenRequest.isWebHomeInstallUrl(args.url))) || args.client != null ||
                 args.key != ScreenRequest.webHomeKey(args.url, args.profile))) {
-            invoke.reject("A Web home must be an https site root without a native client.")
+            invoke.reject("A Web home must be an https site root or validated /install handoff without a native client.")
             return null
         }
         val accountsOrigins = ScreenRequest.checkedAccountsOrigins(args.accountsOrigins?.toList()) ?: run {

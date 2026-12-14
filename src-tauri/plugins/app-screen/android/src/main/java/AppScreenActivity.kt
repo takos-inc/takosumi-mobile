@@ -442,14 +442,15 @@ class AppScreenActivity : AppCompatActivity() {
             finish()
             return
         }
+        val homeUrl = request.webHomeRootUrl() ?: request.url
         val current = existing
             ?: AppScreenRegistry.obtain(this, request.key, request.popup, request.profile).also {
-                it.launchUrl = request.url
+                it.launchUrl = homeUrl
             }
         if (!request.popup) {
             current.origins = request.origins
             current.scope = request.scope
-            if (!keepLivePage) current.launchUrl = request.url
+            if (!keepLivePage) current.launchUrl = homeUrl
         }
         bind(current)
         current.title = request.title
@@ -457,12 +458,12 @@ class AppScreenActivity : AppCompatActivity() {
         val keep = existing != null && keptUrl != null && keepLivePage && !reset
         if (!request.popup && !keep) {
             if (AppScreenPolicy.isInScreen(nextTarget, current.origins)) current.webView.loadUrl(nextTarget)
-            else current.webView.loadUrl(request.url)
+            else current.webView.loadUrl(homeUrl)
         } else if (keptUrl != null && !isAllowedCommittedUrl(keptUrl, current.origins)) {
             // A detached page ended up outside the policy (a blocked POST).
             current.webView.loadUrl(
                 current.lastUrl.takeIf { AppScreenPolicy.isInScreen(it, current.origins) }
-                    ?: if (request.popup) "about:blank" else request.url,
+                    ?: if (request.popup) "about:blank" else homeUrl,
             )
         }
         updateBar(current.webView.url ?: target)
@@ -621,11 +622,12 @@ class AppScreenActivity : AppCompatActivity() {
     private fun goToWebHome() {
         if (request.popup || !request.webHome) return
         val current = entry ?: return
+        val homeUrl = request.webHomeRootUrl() ?: request.url
         // Keep an already successful root document and its in-page state.
         // An unfinished or failed initial root load must still be retried.
-        if (current.webView.url == request.url && !current.failedHomeDocument &&
-            current.resumeState.canRemember(request.url)) return
-        current.webView.loadUrl(request.url)
+        if (current.webView.url == homeUrl && !current.failedHomeDocument &&
+            current.resumeState.canRemember(homeUrl)) return
+        current.webView.loadUrl(homeUrl)
     }
 
     private fun applyTaskDescription() {

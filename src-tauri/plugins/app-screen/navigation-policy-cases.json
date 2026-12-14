@@ -101,6 +101,10 @@
     { "url": "https://accounts.takosumi.example.:443/api/v1/apps", "mainFrame": false, "appOrigin": "https://app.example", "accountsOrigins": ["https://accounts.takosumi.example"], "decision": "block" },
     { "url": "https://accounts.takosumi.example./oauth/authorize?x=1", "mainFrame": true, "appOrigin": "https://app.example", "accountsOrigins": ["https://accounts.takosumi.example"], "decision": "in-app" },
     { "url": "https://takosumi.example./apps", "mainFrame": false, "appOrigin": "https://app.example", "accountsOrigins": ["https://accounts.takosumi.example", "https://takosumi.example"], "decision": "block" },
-    { "url": "https://takosumi.example./", "mainFrame": true, "appOrigin": "https://app.example", "accountsOrigins": ["https://accounts.takosumi.example", "https://takosumi.example"], "decision": "browser-view" }
+    { "url": "https://takosumi.example./", "mainFrame": true, "appOrigin": "https://app.example", "accountsOrigins": ["https://accounts.takosumi.example", "https://takosumi.example"], "decision": "browser-view" },
+    { "url": "yurucommu://connect?host_url=https%3A%2F%2Fapp.example&product=yurucommu", "mainFrame": true, "decision": "external-confirm" },
+    { "url": "yurume://connect?host_url=https%3A%2F%2Fapp.example&product=yurumeet", "mainFrame": true, "decision": "external-confirm" },
+    { "url": "takos://connect?host_url=https%3A%2F%2Fapp.example&product=takos", "mainFrame": true, "decision": "external-confirm" },
+    { "url": "yurucommu://connect?host_url=https%3A%2F%2Fapp.example&product=yurucommu", "mainFrame": false, "decision": "block" }
   ]
 }

@@ -189,9 +189,14 @@ final class AppScreenPlugin: Plugin {
         guard AppScreenPolicy.isLaunchable(args.url), let url = URL(string: args.url) else {
             throw requestError("Only https URLs can be opened in an app screen.")
         }
-        if args.webHome == true && (!AppScreenPolicy.isWebHomeURL(args.url) || args.client != nil ||
-            args.key != AppScreenPolicy.webHomeKey(args.url, profile: args.profile)) {
-            throw requestError("A Web home must be an https site root without a native client.")
+        let resume = args.resume ?? false
+        if args.webHome == true {
+            let validURL = AppScreenPolicy.isWebHomeURL(args.url) ||
+                (!resume && AppScreenPolicy.isWebHomeInstallURL(args.url))
+            if !validURL || args.client != nil ||
+                args.key != AppScreenPolicy.webHomeKey(args.url, profile: args.profile) {
+                throw requestError("A Web home must be an https site root or validated /install handoff without a native client.")
+            }
         }
         let accountsOrigins = args.accountsOrigins ?? []
         guard accountsOrigins.count <= 32, accountsOrigins.allSatisfy({ AppScreenPolicy.isHttpsOrigin($0) }) else {

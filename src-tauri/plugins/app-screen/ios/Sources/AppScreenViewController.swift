@@ -133,6 +133,9 @@ struct AppScreenRequest {
     var client: AppScreenBannerClient?
 
     var appOrigin: String? { AppScreenPolicy.origin(of: url.absoluteString) }
+    var webHomeRootURL: URL? {
+        webHome ? AppScreenPolicy.webHomeRootURL(url.absoluteString).flatMap { URL(string: $0) } : nil
+    }
 
     /// What this screen shows; everything else goes to the browser view.
     var origins: AppScreenOrigins? {
@@ -949,14 +952,15 @@ final class AppScreenCoordinator {
         let keep = existing != nil && existing?.webView.url != nil && existing?.scope == request.scope &&
             (request.resume || existing?.launchURL == request.url)
         let session = existing ?? makeSession(key: request.key, popup: false, configuration: configuration)
+        let homeURL = request.webHome ? (request.webHomeRootURL ?? request.url) : request.url
         session.profile = request.profile
-        if !keep { session.launchURL = request.url }
+        if !keep { session.launchURL = homeURL }
         session.webHome = request.webHome
         session.title = request.title
         session.scope = request.scope
         session.client = request.client
         session.navigator.origins = request.origins
-        session.navigator.fallbackURL = request.url
+        session.navigator.fallbackURL = homeURL
         let key = request.key
         let scope = request.scope
         let appOrigin = request.appOrigin

@@ -36,7 +36,7 @@ INSTALL_WAIT = 120
 SOURCES = runtime.FROZEN_SOURCES + [HERE / name for name in (
     "run.py", "test_run.py", "harness.py", "web_site.py", "Driver.swift", "WebHomeUITests.swift", "project.yml")]
 SOURCES += [ROOT / name for name in (
-    "src/entry.tsx", "src/web-home.tsx", "src/web-home.css", "src/web-connections.ts",
+    "src/entry.tsx", "src/web-home.tsx", "src/web-home.css", "src/web-connections.ts", "src/install-handoff.ts",
     "src/web-profile-recovery.ts", "src/web-profile-data.ts", "src/web-permissions.ts", "index.html",
     "src/fixture-bootstrap.ts", "tests/fixture-bootstrap.test.ts",
     "src-tauri/src/lib.rs", "src-tauri/src/bootstrap_fixture.rs",

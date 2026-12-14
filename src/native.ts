@@ -89,11 +89,35 @@ export function createProductPushNative(): PushNative | undefined {
   });
 }
 
+/**
+ * Wraps `@tauri-apps/plugin-http` `fetch` so callers requesting `redirect: "error"`
+ * or `redirect: "manual"` are honored: `tauri-plugin-http` ignores the standard
+ * `RequestInit.redirect` option and only disables redirects via `maxRedirections: 0`.
+ */
+export function createGuardedTauriFetch(
+  baseFetch: (
+    input: Parameters<typeof fetch>[0],
+    init?: Parameters<typeof fetch>[1] & { maxRedirections?: number },
+  ) => Promise<Response>,
+): typeof fetch {
+  return (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+    const redirect = init?.redirect ?? (input instanceof Request ? input.redirect : undefined);
+    if (redirect !== "error" && redirect !== "manual") {
+      return await baseFetch(input, init);
+    }
+    const response = await baseFetch(input, { ...init, maxRedirections: 0 });
+    if (redirect === "error" && response.status >= 300 && response.status < 400) {
+      throw new TypeError("Unexpected redirect response.");
+    }
+    return response;
+  }) as typeof fetch;
+}
+
 export function createProductNativeBridge(): NativeBridge {
   if (isUnsupportedTauriDesktop()) {
     throw new Error("Takosumi Mobile supports only iOS and Android.");
   }
-  if (detectTauriRuntime()) globalThis.fetch = tauriFetch as typeof fetch;
+  if (detectTauriRuntime()) globalThis.fetch = createGuardedTauriFetch(tauriFetch);
   const opener = { openUrl };
   return createTauriMobileDefaultProductBridge({
     productAdapter,

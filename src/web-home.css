@@ -161,6 +161,36 @@ body:has(.web-home) {
 .web-home input { width: 100%; min-height: 48px; margin: 0 0 16px; padding: 12px; border: 1px solid var(--picker-outline); border-radius: 8px; background: var(--picker-surface); color: inherit; }
 .web-primary { width: 100%; min-height: 50px; padding: 12px; border-radius: 12px; border: 0; background: var(--picker-action); color: white; font-weight: 600; }
 .web-secondary { border: 1px solid var(--picker-outline); background: var(--picker-control); color: inherit; }
+.web-handoff {
+  margin-bottom: 20px;
+  padding: 18px 16px;
+  border: 1px solid var(--picker-outline);
+  border-radius: 14px;
+  background: var(--picker-surface);
+}
+.web-handoff h2 { margin: 0 0 8px; font-size: 18px; }
+.web-handoff-facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 12px;
+  margin: 12px 0 16px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.web-handoff-facts dt { color: var(--picker-muted); font-weight: 600; }
+.web-handoff-facts dd { margin: 0; overflow-wrap: anywhere; }
+.web-handoff-select {
+  width: 100%;
+  min-height: 48px;
+  margin: 0 0 16px;
+  padding: 10px 12px;
+  border: 1px solid var(--picker-outline);
+  border-radius: 8px;
+  background: var(--picker-control);
+  color: inherit;
+  font: inherit;
+}
+.web-handoff-actions { display: grid; gap: 10px; margin-top: 12px; }
 .web-error { color: var(--picker-focus); line-height: 1.7; border-left: 3px solid #f5483d; padding-left: 16px; overflow-wrap: anywhere; }
 .web-legacy { margin-top: 20px; color: var(--picker-muted); font-size: 13px; }
 .web-legacy summary { cursor: pointer; padding: 12px 0; }

@@ -540,10 +540,12 @@ fn open_on_ui_thread(app: &AppHandle, payload: OpenRequest, directory: PathBuf) 
     let resume = payload
         .resume
         .then(|| ResumeStore::new(context_path, payload.key.clone()));
+    let home = crate::models::web_home_root_url(&payload.url).unwrap_or_else(|| payload.url.clone());
     create_screen(
         app,
         payload.key,
         payload.profile,
+        home,
         payload.url,
         context,
         resume,
@@ -557,6 +559,7 @@ fn create_screen(
     key: String,
     profile: String,
     home: String,
+    initial_url: String,
     context: Rc<RefCell<WebContext>>,
     resume: Option<ResumeStore>,
     popup: Option<NewWindowFeatures>,
@@ -572,7 +575,7 @@ fn create_screen(
                 None
             }
         })
-        .unwrap_or_else(|| home.clone());
+        .unwrap_or_else(|| initial_url.clone());
     if SCREENS.with(|screens| screens.borrow().len()) >= MAX_WINDOWS {
         return Err(Error::InvalidRequest(
             "Close a Takosumi window before opening another.",
@@ -635,6 +638,7 @@ fn create_screen(
                     &popup_app,
                     String::new(),
                     popup_profile.clone(),
+                    popup_home.clone(),
                     popup_home.clone(),
                     popup_context.clone(),
                     None,

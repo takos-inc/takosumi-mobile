@@ -237,6 +237,113 @@ internal object AppScreenRules {
 
     fun isHexColor(raw: String?): Boolean = raw != null && HEX_COLOR.matches(raw)
 
+    private const val INSTALL_HANDOFF_MAX_LENGTH = 4_096
+    private val ALLOWED_INSTALL_PARAMS = setOf(
+        "source", "git", "ref", "sourcePath", "path", "name", "product", "return_uri", "handoff_nonce",
+    )
+    private val UNSAFE_RETURN_URI_SCHEMES = setOf(
+        "javascript", "data", "vbscript", "blob", "file", "about", "filesystem", "view-source",
+        "http", "intent", "content", "mailto", "tel", "sms", "facetime",
+        "itms", "itms-apps", "itms-services", "market", "app-settings", "prefs", "shortcuts",
+        "ftp", "ws", "wss", "takosumi", "web+takosumi",
+    )
+    private val HANDOFF_PRODUCT_PATTERN = Regex("^[a-z0-9][a-z0-9._:-]{0,63}$")
+    private val HANDOFF_NONCE_PATTERN = Regex("^[A-Za-z0-9._-]{16,128}$")
+    private val RETURN_URI_SCHEME_PATTERN = Regex("^[a-z][a-z0-9+.-]*$")
+    private val DRIVE_PREFIX_PATTERN = Regex("^[A-Za-z]:")
+
+    private fun hasUnsafeInstallBytes(value: String): Boolean =
+        value.any { it.code <= 0x1f || it.code == 0x7f }
+
+    private fun isCanonicalRepoDirPath(value: String): Boolean {
+        if (value.isEmpty() || value.trim() != value || value.length > 1_024 ||
+            value.startsWith("/") || value.startsWith("./") || value.endsWith("/") ||
+            value.contains('\\') || value.contains('\u0000') || DRIVE_PREFIX_PATTERN.containsMatchIn(value)
+        ) return false
+        if (value == ".") return true
+        return value.split('/').none { it.isEmpty() || it == "." || it == ".." }
+    }
+
+    private fun isValidHandoffReturnUri(value: String): Boolean {
+        if (value.isEmpty() || value.length > 2_048 || value.trim() != value ||
+            hasUnsafeInstallBytes(value) || value.contains('?') || value.contains('#')
+        ) return false
+        val sep = value.indexOf("://")
+        if (sep <= 0) return false
+        val scheme = value.substring(0, sep).lowercase()
+        if (!RETURN_URI_SCHEME_PATTERN.matches(scheme) || scheme in UNSAFE_RETURN_URI_SCHEMES) return false
+        val after = value.substring(sep + 3)
+        if (after.isEmpty()) return false
+        val authority = after.takeWhile { it != '/' && it != '?' && it != '#' && it != '\\' }
+        if (authority.contains('@')) return false
+        val uri = runCatching { java.net.URI(value) }.getOrNull() ?: return false
+        if (uri.rawUserInfo != null || uri.rawQuery != null || uri.rawFragment != null) return false
+        if (scheme == "https") {
+            return !uri.host.isNullOrEmpty()
+        }
+        val path = uri.rawPath?.trimStart('/') ?: ""
+        return !uri.host.isNullOrEmpty() || path.isNotEmpty()
+    }
+
+    /**
+     * Strictly validates a same-origin Takosumi `/install?...` handoff URL
+     * against the 9-parameter whitelist. Allowed on WebHome opens only when
+     * `resume == false`.
+     */
+    fun isWebHomeInstallUrl(raw: String): Boolean {
+        if (raw.isEmpty() || raw.length > INSTALL_HANDOFF_MAX_LENGTH ||
+            raw.trim() != raw || hasUnsafeInstallBytes(raw) || raw.contains('#')
+        ) return false
+        if (!raw.startsWith("https://", ignoreCase = true)) return false
+        val origin = originOf(raw) ?: return false
+        if (isShellHost(hostOf(origin))) return false
+        val uri = runCatching { java.net.URI(raw) }.getOrNull() ?: return false
+        if (uri.rawPath != "/install" || uri.rawFragment != null) return false
+        val question = raw.indexOf('?')
+        if (question < 0) return false
+        val query = raw.substring(question + 1)
+        if (query.isEmpty()) return false
+        val seen = mutableSetOf<String>()
+        var hasSource = false
+        var hasGit = false
+        var hasProduct = false
+        var hasReturnUri = false
+        var hasNonce = false
+        for (pair in query.split('&')) {
+            if (pair.isEmpty()) continue
+            val sep = pair.indexOf('=')
+            val key = decode(if (sep < 0) pair else pair.substring(0, sep)) ?: return false
+            val value = decode(if (sep < 0) "" else pair.substring(sep + 1)) ?: return false
+            if (key !in ALLOWED_INSTALL_PARAMS || !seen.add(key)) return false
+            if (value.isEmpty() || value.length > INSTALL_HANDOFF_MAX_LENGTH ||
+                value.trim() != value || hasUnsafeInstallBytes(value)
+            ) return false
+            when (key) {
+                "source" -> hasSource = true
+                "git" -> hasGit = true
+                "ref", "name" -> Unit
+                "sourcePath", "path" -> if (!isCanonicalRepoDirPath(value)) return false
+                "product" -> {
+                    if (!HANDOFF_PRODUCT_PATTERN.matches(value)) return false
+                    hasProduct = true
+                }
+                "return_uri" -> {
+                    if (!isValidHandoffReturnUri(value)) return false
+                    hasReturnUri = true
+                }
+                "handoff_nonce" -> {
+                    if (!HANDOFF_NONCE_PATTERN.matches(value)) return false
+                    hasNonce = true
+                }
+                else -> return false
+            }
+        }
+        if (hasSource == hasGit) return false
+        if (hasProduct != hasReturnUri) return false
+        if (hasNonce && !hasProduct) return false
+        return true
+    }
+
     private fun hostOf(origin: String): String =
         origin.substringAfter("://").let { authority ->
             if (authority.startsWith("[")) authority.substringBefore(']') + "]"

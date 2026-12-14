@@ -18,7 +18,7 @@ const output = process.argv[2];
 assert(output?.startsWith("/"), "Pass a new absolute artifact directory");
 await mkdir(output, { mode: 0o700 });
 const temporary = await mkdtemp(join(process.env.RUNNER_TEMP || process.env.TMPDIR || tmpdir(), "sumi-webhome-ui-"));
-const sourceFiles = ["src/web-home.tsx", "src/web-home.css", "src/web-connections.ts", "src/web-profile-data.ts",
+const sourceFiles = ["src/web-home.tsx", "src/web-home.css", "src/web-connections.ts", "src/install-handoff.ts", "src/web-profile-data.ts",
   "native-tests/browser/web-home.html", "native-tests/browser/web-home.fixture.tsx", "native-tests/browser/run.ts",
   "native-tests/browser/tsconfig.json", "native-tests/browser/guard.py", "native-tests/browser/lifecycle.ts",
   "native-tests/browser/startup.ts", "native-tests/desktop/web_home.py", "vite.config.ts", "bun.lock"];

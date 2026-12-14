@@ -1,0 +1,278 @@
+import { expect, test } from "bun:test";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import installCases from "../src-tauri/plugins/app-screen/web-home-install-cases.json";
+import {
+  parseInstallHandoffDeepLink,
+  subscribeWebHomeInstallHandoff,
+  type ParsedInstallHandoffDeepLink,
+} from "../src/install-handoff.ts";
+import { createGuardedTauriFetch } from "../src/native.ts";
+import {
+  OFFICIAL_TAKOSUMI_ORIGIN,
+  newWebConnection,
+  webHomeInstallHostOrigin,
+  webHomeInstallRequest,
+  webHomeRequest,
+  type WebConnection,
+} from "../src/web-connections.ts";
+import { openWebConnection } from "../src/web-profile-recovery.ts";
+
+const WORK_PROFILE = "11111111-1111-4111-8111-111111111111";
+const SELF_PROFILE = "22222222-2222-4222-8222-222222222222";
+
+const OFFICIAL_CONN: WebConnection = {
+  origin: OFFICIAL_TAKOSUMI_ORIGIN,
+  name: "Takosumi",
+  profile: WORK_PROFILE,
+};
+
+const SELF_CONN: WebConnection = {
+  origin: "https://self.example",
+  name: "Self",
+  profile: SELF_PROFILE,
+};
+
+test("shared web-home-install-cases.json matches TypeScript install handoff validation", () => {
+  expect(installCases.cases.length).toBeGreaterThan(25);
+  for (const item of installCases.cases) {
+    const parsed = parseInstallHandoffDeepLink(item.url);
+    if (item.valid) {
+      expect(parsed?.ok).toBe(true);
+      if (!parsed?.ok) throw new Error(`expected valid: ${item.url}`);
+      const origin = new URL(item.url).origin;
+      const req = webHomeInstallRequest(
+        { origin, name: "Host", profile: WORK_PROFILE },
+        parsed.handoff,
+      );
+      expect(req.webHome).toBe(true);
+      expect(req.resume).toBe(false);
+      expect(req.key).toBe(`web-home:${WORK_PROFILE}:${origin}`);
+      expect(req.url.startsWith(`${origin}/install?`)).toBe(true);
+    } else if (parsed?.ok) {
+      // Incoming `/install/?...` is canonicalized by mobile-kit to `/install?...`,
+      // whereas native IPC (and webHomeInstallRequest) refuses raw non-canonical paths
+      // and shell hosts like `https://ipc.localhost`.
+      const rawPath = new URL(item.url).pathname;
+      if (rawPath === "/install/") {
+        expect(parsed.handoff.installPath.startsWith("/install?")).toBe(true);
+        expect(() =>
+          webHomeInstallRequest(
+            { origin: new URL(item.url).origin, name: "Host", profile: WORK_PROFILE },
+            { ...parsed.handoff, installPath: `/install/${new URL(item.url).search}` },
+          ),
+        ).toThrow();
+      } else {
+        expect(() =>
+          webHomeInstallRequest(
+            { origin: new URL(item.url).origin, name: "Host", profile: WORK_PROFILE },
+            parsed.handoff,
+          ),
+        ).toThrow();
+      }
+    }
+  }
+});
+
+test("subscribeWebHomeInstallHandoff handles HTTPS /install, takosumi://install, malformed links, dedupe, and re-taps", async () => {
+  const httpsInstall =
+    "https://app.takosumi.com/install?git=https%3A%2F%2Fgithub.com%2Ftakos-inc%2Fyurucommu.git&product=yurucommu&return_uri=yurucommu%3A%2F%2Fconnect&handoff_nonce=abcdefghijklmnop1234";
+  const customInstall =
+    "takosumi://install?source=yurumeet&product=yurumeet&return_uri=yurume%3A%2F%2Fconnect";
+  const malformedInstall =
+    "https://app.takosumi.com/install?source=yurucommu&extra=forged";
+
+  let listener: ((urls: readonly string[]) => void) | undefined;
+  let pending: ParsedInstallHandoffDeepLink | undefined;
+  const received: ParsedInstallHandoffDeepLink[] = [];
+
+  const dispose = await subscribeWebHomeInstallHandoff(
+    {
+      async getCurrent() {
+        return ["takosumi://app?url=https%3A%2F%2Fignored.example", httpsInstall];
+      },
+      async onOpenUrl(handler) {
+        listener = handler;
+        return () => {
+          listener = undefined;
+        };
+      },
+    },
+    (result) => {
+      pending = result;
+      received.push(result);
+    },
+    { isPending: () => pending !== undefined },
+  );
+
+  expect(received).toHaveLength(1);
+  expect(received[0]!.ok).toBe(true);
+  if (received[0]!.ok) {
+    expect(received[0]!.handoff.targetHostUrl).toBe("https://app.takosumi.com");
+    expect(received[0]!.handoff.returnUri).toBe("yurucommu://connect");
+  }
+
+  // Same link arriving while still pending is deduplicated.
+  listener?.([httpsInstall]);
+  expect(received).toHaveLength(1);
+
+  // Dismissing allows the same link to be confirmed again on a later tap.
+  pending = undefined;
+  listener?.([httpsInstall]);
+  expect(received).toHaveLength(2);
+
+  // Non-install URLs are ignored cleanly.
+  listener?.(["https://app.takosumi.com/apps", "takosumi://connect?host_url=https%3A%2F%2Fapp.takosumi.com"]);
+  expect(received).toHaveLength(2);
+
+  // Host-agnostic takosumi://install arrives cleanly.
+  listener?.([customInstall]);
+  expect(received).toHaveLength(3);
+  expect(received[2]!.ok).toBe(true);
+  if (received[2]!.ok) {
+    expect(received[2]!.handoff.targetHostUrl).toBeUndefined();
+    expect(received[2]!.handoff.source).toBe("yurumeet");
+  }
+
+  // Malformed /install link is surfaced as an explicit rejection, never dropped into normal routing.
+  listener?.([malformedInstall]);
+  expect(received).toHaveLength(4);
+  expect(received[3]!.ok).toBe(false);
+
+  dispose();
+  listener?.([customInstall]);
+  expect(received).toHaveLength(4);
+});
+
+test("subscribeWebHomeInstallHandoff degrades gracefully when deep-link APIs throw", async () => {
+  const received: ParsedInstallHandoffDeepLink[] = [];
+  const dispose = await subscribeWebHomeInstallHandoff(
+    {
+      async getCurrent() {
+        throw new Error("unavailable");
+      },
+      async onOpenUrl() {
+        throw new Error("unavailable");
+      },
+    },
+    (result) => received.push(result),
+  );
+  expect(received).toHaveLength(0);
+  dispose();
+});
+
+test("webHomeInstallRequest and openWebConnection preserve / default, open matching connection, support new isolated connection, and refuse host mismatch or non-install paths", async () => {
+  const calls: Array<{ command: string; args?: Record<string, unknown> }> = [];
+  const invoke = async <T,>(command: string, args?: Record<string, unknown>) => {
+    calls.push({ command, args });
+    return undefined as T;
+  };
+
+  // Normal open preserves root `/` and `resume: true`.
+  await openWebConnection(OFFICIAL_CONN, invoke);
+  expect(calls[0]!.args).toEqual({ payload: webHomeRequest(OFFICIAL_CONN) });
+  expect((calls[0]!.args!.payload as { url: string; resume: boolean }).url).toBe("https://app.takosumi.com/");
+  expect((calls[0]!.args!.payload as { resume: boolean }).resume).toBe(true);
+
+  // Confirmed HTTPS /install opens on matching saved connection with `resume: false`.
+  const parsedOfficial = parseInstallHandoffDeepLink(
+    "https://app.takosumi.com/install?source=yurucommu&product=yurucommu&return_uri=yurucommu%3A%2F%2Fconnect",
+  );
+  if (!parsedOfficial?.ok) throw new Error("expected valid handoff");
+  await openWebConnection(OFFICIAL_CONN, invoke, parsedOfficial.handoff);
+  expect(calls[1]!.command).toBe("plugin:app-screen|open");
+  expect(calls[1]!.args).toEqual({
+    payload: {
+      key: `web-home:${WORK_PROFILE}:https://app.takosumi.com`,
+      url: "https://app.takosumi.com/install?source=yurucommu&product=yurucommu&return_uri=yurucommu%3A%2F%2Fconnect",
+      title: "Takosumi",
+      profile: WORK_PROFILE,
+      scope: `web-home:${WORK_PROFILE}:https://app.takosumi.com`,
+      resume: false,
+      webHome: true,
+    },
+  });
+
+  // Host-mismatch is strictly refused and never invokes native open.
+  await expect(openWebConnection(SELF_CONN, invoke, parsedOfficial.handoff)).rejects.toThrow(
+    "https://app.takosumi.com",
+  );
+  expect(calls).toHaveLength(2);
+
+  // Host-agnostic takosumi://install can target a chosen saved connection (including self-hosted).
+  const parsedAgnostic = parseInstallHandoffDeepLink(
+    "takosumi://install?source=takos&product=takos&return_uri=takos%3A%2F%2Fconnect",
+  );
+  if (!parsedAgnostic?.ok) throw new Error("expected valid agnostic handoff");
+  expect(webHomeInstallHostOrigin(parsedAgnostic.handoff)).toBeUndefined();
+  await openWebConnection(SELF_CONN, invoke, parsedAgnostic.handoff);
+  expect((calls[2]!.args!.payload as { url: string; profile: string }).url).toBe(
+    "https://self.example/install?source=takos&product=takos&return_uri=takos%3A%2F%2Fconnect",
+  );
+  expect((calls[2]!.args!.payload as { profile: string }).profile).toBe(SELF_PROFILE);
+
+  // 1-tap new connection creation generates a fresh isolated UUID profile for targetHostUrl.
+  const created = newWebConnection([SELF_CONN], parsedOfficial.handoff.targetHostUrl!, "Takosumi");
+  expect(created.origin).toBe("https://app.takosumi.com");
+  expect(created.profile).not.toBe(SELF_PROFILE);
+  expect(created.profile).toMatch(/^[0-9a-f-]{36}$/);
+  const createdReq = webHomeInstallRequest(created, parsedOfficial.handoff);
+  expect(createdReq.key).toBe(`web-home:${created.profile}:https://app.takosumi.com`);
+  expect(createdReq.resume).toBe(false);
+
+  // Tampered / non-install paths are always refused.
+  expect(() =>
+    webHomeInstallRequest(OFFICIAL_CONN, {
+      ...parsedOfficial.handoff,
+      installPath: "/new?source=yurucommu",
+    }),
+  ).toThrow();
+  expect(() =>
+    webHomeInstallRequest(OFFICIAL_CONN, {
+      ...parsedOfficial.handoff,
+      installPath: "/install?source=yurucommu&extra=1",
+    }),
+  ).toThrow();
+  expect(() =>
+    webHomeInstallHostOrigin({
+      ...parsedOfficial.handoff,
+      targetHostUrl: "https://localhost:8443",
+    }),
+  ).toThrow();
+});
+
+test("createGuardedTauriFetch enforces maxRedirections: 0 for redirect error and manual", async () => {
+  const seen: Array<{ redirect?: RequestRedirect; maxRedirections?: number }> = [];
+  const fakeFetch = async (
+    _input: Parameters<typeof fetch>[0],
+    init?: Parameters<typeof fetch>[1] & { maxRedirections?: number },
+  ) => {
+    seen.push({ redirect: init?.redirect, maxRedirections: init?.maxRedirections });
+    return new Response(null, { status: 302, headers: { location: "https://evil.example/" } });
+  };
+  const guarded = createGuardedTauriFetch(fakeFetch);
+
+  const manual = await guarded("https://app.takosumi.com/", { redirect: "manual" });
+  expect(manual.status).toBe(302);
+  expect(seen[0]!.maxRedirections).toBe(0);
+
+  await expect(guarded("https://app.takosumi.com/", { redirect: "error" })).rejects.toThrow(TypeError);
+  expect(seen[1]!.maxRedirections).toBe(0);
+
+  await guarded("https://app.takosumi.com/");
+  expect(seen[2]!.maxRedirections).toBeUndefined();
+});
+
+test("iOS App Icons are opaque RGB (colorType=2) and minimumSystemVersion is explicitly configured", () => {
+  const iosIconsDir = join(import.meta.dir, "..", "src-tauri", "icons", "ios");
+  const files = readdirSync(iosIconsDir).filter((name) => name.endsWith(".png"));
+  expect(files.length).toBeGreaterThanOrEqual(18);
+  for (const name of files) {
+    const header = readFileSync(join(iosIconsDir, name)).subarray(0, 26);
+    expect(header[25]).toBe(2);
+  }
+  const tauriConf = JSON.parse(
+    readFileSync(join(import.meta.dir, "..", "src-tauri", "tauri.conf.json"), "utf8"),
+  ) as { bundle?: { iOS?: { minimumSystemVersion?: string } } };
+  expect(tauriConf.bundle?.iOS?.minimumSystemVersion).toBe("15.4");
+});
