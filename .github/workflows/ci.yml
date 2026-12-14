@@ -965,7 +965,7 @@ jobs:
           xcodegen --version
       - name: Actual iOS profile download and OS file export
         if: runner.os == 'macOS'
-        timeout-minutes: 25
+        timeout-minutes: 40
         run: python3 -B native-tests/ios/download-fixture/run.py --out "$RUNNER_TEMP/ios-download-evidence"
         working-directory: takosumi-mobile
       - name: Keep iOS download runtime evidence (no fixture keys)

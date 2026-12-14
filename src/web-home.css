@@ -106,7 +106,7 @@ body:has(.web-home) {
 .web-settings { margin: 0 16px; color: var(--picker-muted); font-size: 14px; }
 .web-home summary { min-height: 44px; padding: 12px 4px; }
 .web-settings[open] { margin-bottom: 8px; }
-.web-home .web-remove { min-height: 44px; border: 0; padding: 8px; background: transparent; color: inherit; font-size: 14px; }
+.web-home .web-remove { min-height: 44px; margin-right: 12px; border: 0; padding: 8px; background: transparent; color: inherit; font-size: 14px; }
 .web-clear { margin: 8px 0 16px; padding: 16px; border: 1px solid var(--picker-outline); border-radius: 12px; background: var(--picker-surface); }
 .web-connections .web-clear { margin-inline: 16px; }
 .web-clear h3 { overflow-wrap: anywhere; }
