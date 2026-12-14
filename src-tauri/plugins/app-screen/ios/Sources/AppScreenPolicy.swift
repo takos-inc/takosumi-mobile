@@ -453,6 +453,68 @@ enum AppScreenPolicy {
         return !(url.host ?? "").isEmpty || !url.path.drop(while: { $0 == "/" }).isEmpty
     }
 
+    private static func isValidHttpsGitURL(_ value: String) -> Bool {
+        guard !value.isEmpty, value.utf8.count <= 2_048,
+              value.trimmingCharacters(in: .whitespacesAndNewlines) == value,
+              value.hasPrefix("https://"),
+              !hasUnsafeInstallBytes(value),
+              !value.contains("?"), !value.contains("#"),
+              !hasRawUserInfo(value),
+              let url = URL(string: value),
+              url.scheme?.lowercased() == "https",
+              !(url.host ?? "").isEmpty,
+              !hasUserInfo(url),
+              let path = encodedPath(value),
+              path != "/", path.utf8.count > 1 else {
+            return false
+        }
+        return true
+    }
+
+    private static func parsePackedSource(_ value: String) -> (hasSubdir: Bool, hasRef: Bool)? {
+        guard !value.isEmpty, value.utf8.count <= 2_048,
+              value.trimmingCharacters(in: .whitespacesAndNewlines) == value,
+              !hasUnsafeInstallBytes(value),
+              value.hasPrefix("git::") else {
+            return nil
+        }
+        let rest = String(value.dropFirst(5))
+        guard !rest.contains("#") else { return nil }
+        let baseAndSubdir: String
+        var hasRef = false
+        if let qIdx = rest.firstIndex(of: "?") {
+            baseAndSubdir = String(rest[..<qIdx])
+            let query = rest[rest.index(after: qIdx)...]
+            let pairs = query.split(separator: "&", omittingEmptySubsequences: true)
+            guard pairs.count == 1 else { return nil }
+            let parts = pairs[0].split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+            guard let key = decodeQueryPart(String(parts[0])),
+                  let refVal = decodeQueryPart(parts.count > 1 ? String(parts[1]) : ""),
+                  key == "ref", !refVal.isEmpty,
+                  refVal.trimmingCharacters(in: .whitespacesAndNewlines) == refVal,
+                  refVal.utf8.count <= 512, !hasUnsafeInstallBytes(refVal) else {
+                return nil
+            }
+            hasRef = true
+        } else {
+            baseAndSubdir = rest
+        }
+        guard baseAndSubdir.hasPrefix("https://") else { return nil }
+        let afterSchemeStart = baseAndSubdir.index(baseAndSubdir.startIndex, offsetBy: 8)
+        let gitPart: String
+        var hasSubdir = false
+        if let subdirRange = baseAndSubdir.range(of: "//", range: afterSchemeStart..<baseAndSubdir.endIndex) {
+            gitPart = String(baseAndSubdir[..<subdirRange.lowerBound])
+            let subdir = String(baseAndSubdir[subdirRange.upperBound...])
+            guard isCanonicalRepoDirPath(subdir) else { return nil }
+            hasSubdir = true
+        } else {
+            gitPart = baseAndSubdir
+        }
+        guard isValidHttpsGitURL(gitPart) else { return nil }
+        return (hasSubdir: hasSubdir, hasRef: hasRef)
+    }
+
     /// Strictly validates a same-origin Takosumi `/install?...` handoff URL
     /// against the 9-parameter whitelist. Allowed on WebHome opens only when
     /// `resume == false`.
@@ -470,7 +532,11 @@ enum AppScreenPolicy {
         guard !query.isEmpty else { return false }
         var seen: Set<String> = []
         var hasSource = false
+        var sourceHasSubdir = false
+        var sourceHasRef = false
         var hasGit = false
+        var hasRef = false
+        var hasPath = false
         var hasProduct = false
         var hasReturnURI = false
         var hasNonce = false
@@ -487,11 +553,24 @@ enum AppScreenPolicy {
                 return false
             }
             switch key {
-            case "source": hasSource = true
-            case "git": hasGit = true
-            case "ref", "name": break
-            case "sourcePath", "path":
+            case "source":
+                guard let parsed = parsePackedSource(value) else { return false }
+                hasSource = true
+                sourceHasSubdir = parsed.hasSubdir
+                sourceHasRef = parsed.hasRef
+            case "git":
+                guard isValidHttpsGitURL(value) else { return false }
+                hasGit = true
+            case "ref":
+                guard value.utf8.count <= 512 else { return false }
+                hasRef = true
+            case "name":
+                guard value.utf8.count <= 96 else { return false }
+            case "sourcePath":
                 guard isCanonicalRepoDirPath(value) else { return false }
+            case "path":
+                guard isCanonicalRepoDirPath(value) else { return false }
+                hasPath = true
             case "product":
                 guard isValidHandoffProduct(value) else { return false }
                 hasProduct = true
@@ -506,6 +585,7 @@ enum AppScreenPolicy {
             }
         }
         if hasSource == hasGit { return false }
+        if (sourceHasSubdir && hasPath) || (sourceHasRef && hasRef) { return false }
         if hasProduct != hasReturnURI { return false }
         if hasNonce && !hasProduct { return false }
         return true
@@ -585,6 +665,7 @@ enum AppScreenPolicy {
             return false
         }
         guard let question = rawUrl.firstIndex(of: "?") else { return true }
+        let path = webHome ? encodedPath(rawUrl) : nil
         let query = rawUrl[rawUrl.index(after: question)...]
         for pair in query.split(separator: "&", omittingEmptySubsequences: true) {
             let parts = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
@@ -593,6 +674,13 @@ enum AppScreenPolicy {
                 return false
             }
             if isCredential(name: name, value: value) { return false }
+            if webHome {
+                let lower = name.lowercased()
+                if lower == "handoff_nonce" || lower == "return_uri" ||
+                    (path == "/new" && (lower == "source" || lower == "git")) {
+                    return false
+                }
+            }
         }
         return true
     }

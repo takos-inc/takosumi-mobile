@@ -577,6 +577,88 @@ fn is_valid_handoff_return_uri(value: &str) -> bool {
     url.host_str().is_some_and(|h| !h.is_empty()) || !url.path().trim_start_matches('/').is_empty()
 }
 
+fn is_valid_https_git_url(value: &str) -> bool {
+    if value.is_empty()
+        || value.trim() != value
+        || !value.starts_with("https://")
+        || value.len() > 2_048
+        || has_unsafe_install_bytes(value)
+        || value["https://".len()..]
+            .split(['/', '?', '#', '\\'])
+            .next()
+            .is_some_and(|authority| authority.contains('@'))
+    {
+        return false;
+    }
+    let Ok(url) = tauri::Url::parse(value) else {
+        return false;
+    };
+    url.scheme() == "https"
+        && url.host_str().is_some_and(|h| !h.is_empty())
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.query().is_none()
+        && url.fragment().is_none()
+        && url.path() != "/"
+        && url.path().len() > 1
+}
+
+/// Validates a packed OpenTofu/Takosumi `git::https://...[//subdir][?ref=...]` source
+/// and returns `(has_subdir, has_ref)`.
+fn parse_packed_source(value: &str) -> Option<(bool, bool)> {
+    if value.is_empty()
+        || value.trim() != value
+        || value.len() > 2_048
+        || has_unsafe_install_bytes(value)
+    {
+        return None;
+    }
+    let rest = value.strip_prefix("git::")?;
+    if rest.contains('#') {
+        return None;
+    }
+    let (base_and_subdir, has_ref) = if let Some((base, query)) = rest.split_once('?') {
+        let mut pairs = tauri::Url::parse(&format!("https://placeholder.invalid/?{query}"))
+            .ok()?
+            .query_pairs()
+            .map(|(k, v)| (k.into_owned(), v.into_owned()))
+            .collect::<Vec<_>>();
+        if pairs.len() != 1 {
+            return None;
+        }
+        let (key, ref_val) = pairs.pop()?;
+        if key != "ref"
+            || ref_val.is_empty()
+            || ref_val.trim() != ref_val
+            || ref_val.len() > 512
+            || has_unsafe_install_bytes(&ref_val)
+        {
+            return None;
+        }
+        (base, true)
+    } else {
+        (rest, false)
+    };
+    if !base_and_subdir.starts_with("https://") {
+        return None;
+    }
+    let after_scheme = &base_and_subdir["https://".len()..];
+    let (git_part, has_subdir) = if let Some(idx) = after_scheme.find("//") {
+        let split_at = "https://".len() + idx;
+        let subdir = &base_and_subdir[split_at + 2..];
+        if !is_canonical_repo_dir_path(subdir) {
+            return None;
+        }
+        (&base_and_subdir[..split_at], true)
+    } else {
+        (base_and_subdir, false)
+    };
+    if !is_valid_https_git_url(git_part) {
+        return None;
+    }
+    Some((has_subdir, has_ref))
+}
+
 /// Strictly validates a same-origin Takosumi `/install?...` handoff URL against
 /// the 9-parameter app-handoff whitelist. Allowed for WebHome opens only when
 /// `resume == false`.
@@ -603,7 +685,11 @@ pub fn is_web_home_install_url(raw: &str) -> bool {
     }
     let mut seen = std::collections::HashSet::new();
     let mut has_source = false;
+    let mut source_has_subdir = false;
+    let mut source_has_ref = false;
     let mut has_git = false;
+    let mut has_ref = false;
+    let mut has_path = false;
     let mut has_product = false;
     let mut has_return_uri = false;
     let mut has_nonce = false;
@@ -621,13 +707,41 @@ pub fn is_web_home_install_url(raw: &str) -> bool {
             return false;
         }
         match key {
-            "source" => has_source = true,
-            "git" => has_git = true,
-            "ref" | "name" => {}
-            "sourcePath" | "path" => {
+            "source" => {
+                let Some((sub, r)) = parse_packed_source(value) else {
+                    return false;
+                };
+                has_source = true;
+                source_has_subdir = sub;
+                source_has_ref = r;
+            }
+            "git" => {
+                if !is_valid_https_git_url(value) {
+                    return false;
+                }
+                has_git = true;
+            }
+            "ref" => {
+                if value.len() > 512 {
+                    return false;
+                }
+                has_ref = true;
+            }
+            "name" => {
+                if value.len() > 96 {
+                    return false;
+                }
+            }
+            "sourcePath" => {
                 if !is_canonical_repo_dir_path(value) {
                     return false;
                 }
+            }
+            "path" => {
+                if !is_canonical_repo_dir_path(value) {
+                    return false;
+                }
+                has_path = true;
             }
             "product" => {
                 if !is_valid_handoff_product(value) {
@@ -651,6 +765,9 @@ pub fn is_web_home_install_url(raw: &str) -> bool {
         }
     }
     if has_source == has_git {
+        return false;
+    }
+    if (source_has_subdir && has_path) || (source_has_ref && has_ref) {
         return false;
     }
     if has_product != has_return_uri {
@@ -1044,7 +1161,7 @@ mod tests {
                 }
             }
         }
-        let install = "https://app.takosumi.com/install?source=yurucommu";
+        let install = "https://app.takosumi.com/install?source=git%3A%3Ahttps%3A%2F%2Fgithub.com%2Ftakos-inc%2Fyurucommu.git";
         let mut cross_origin = request(install, profile);
         cross_origin.web_home = true;
         cross_origin.key = format!("web-home:{profile}:https://other.example");

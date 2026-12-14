@@ -6,6 +6,7 @@ import ts from "typescript";
 import {
   createMobileClientController,
   createTauriMobileDefaultProductBridge,
+  createTauriSafeFetch,
   loadMobileAccounts,
   mobileAccountSessionStorageKey,
   saveMobileAccountSession,
@@ -138,6 +139,7 @@ test("the product bridge and same controller recover rejected initialization onl
     const vaultStore = { get: async () => null, insert: noCall, remove: noCall };
     const ports = {
       isUnsupportedTauriDesktop: () => false, detectTauriRuntime: () => true,
+      createTauriSafeFetch,
       tauriFetch: async () => { throw new Error("unexpected fixture network"); }, openUrl: noCall,
       createTauriMobileDefaultProductBridge: (options: Parameters<typeof createTauriMobileDefaultProductBridge>[0]) =>
         createTauriMobileDefaultProductBridge({ ...options, isTauriRuntime: () => true }),
@@ -149,10 +151,10 @@ test("the product bridge and same controller recover rejected initialization onl
       Stronghold: { load: async () => { vaultLoads++; if (!allow && failedPort === "stronghold") throw failure;
         return { loadClient: async () => ({ getStore: () => vaultStore }), createClient: async () => ({ getStore: () => vaultStore }), save: noCall }; } },
       platform: () => "android", isPermissionGranted: async () => false, requestPermission: async () => "denied", sendNotification: () => {},
-      scan: noCall, Format: { QRCode: "QR_CODE" }, checkPermissions: noCall, requestPermissions: noCall, authenticate: noCall, writeText: noCall,
+      scan: noCall, Format: { QRCode: "QR_CODE" }, checkPermissions: noCall, requestPermissions: noCall, authenticate: noCall, checkStatus: async () => ({ isAvailable: true }), writeText: noCall,
     };
     const keys = Object.keys(ports);
-    const bridgeFactory = new Function("ports", `const { ${keys.join(", ")} } = ports; ${compile(section(nativeSource, "export function createGuardedTauriFetch(")).replaceAll("export function", "function")}; return createProductNativeBridge;`)(ports) as () => NativeBridge;
+    const bridgeFactory = new Function("ports", `const { ${keys.join(", ")} } = ports; ${compile(section(nativeSource, "export function createProductNativeBridge(")).replace("export function", "function")}; return createProductNativeBridge;`)(ports) as () => NativeBridge;
     console.error = (...args: unknown[]) => { traces.push(args); };
     const bridge = bridgeFactory();
     const options = shellOptions(bridge, {} as ReturnType<typeof createPushManager>);

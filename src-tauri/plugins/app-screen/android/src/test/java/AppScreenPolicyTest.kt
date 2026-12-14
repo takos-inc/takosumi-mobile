@@ -218,17 +218,20 @@ class AppScreenPolicyTest {
         assertEquals(otherApp, AppScreenLaunch.parse(context, AppScreenLaunch.documentIntent(context, otherApp)))
         assertEquals(false, AppScreenLaunch.retireIsolatedAppProfile(null, "not-a-scope"))
 
-        // Retiring a replacement profile for a scope also retires any older surviving profile for that same scope.
+        // Retiring a single failed launch profile must NOT disturb an older surviving profile for the same scope.
         val scope2 = "f".repeat(64)
         val preReload = "dddd4444-4444-4444-8444-444444444444"
-        val postReload = "eeee5555-5555-4555-8555-555555555555"
+        val failedRetry = "eeee5555-5555-4555-8555-555555555555"
         val appOld = ScreenRequest("app-home:$preReload:${"4".repeat(64)}", "https://app.example/", "Old", profile = preReload, scope = scope2)
-        val appNew = ScreenRequest("app-home:$postReload:${"5".repeat(64)}", "https://app.example/", "New", profile = postReload, scope = scope2)
+        val appNew = ScreenRequest("app-home:$failedRetry:${"5".repeat(64)}", "https://app.example/", "New", profile = failedRetry, scope = scope2)
         assertTrue(AppScreenLaunch.allowInProcessLaunch(appOld))
         assertTrue(AppScreenLaunch.allowInProcessLaunch(appNew))
-        assertEquals(true, AppScreenLaunch.retireIsolatedAppProfile(postReload, scope2))
+        assertEquals(true, AppScreenLaunch.retireIsolatedAppProfile(failedRetry, scope2))
+        assertEquals(false, AppScreenLaunch.isRetiredIsolatedAppProfile(preReload))
+        assertEquals(true, AppScreenLaunch.isRetiredIsolatedAppProfile(failedRetry))
+        // Explicit scope-wide retirement (profile == null) retires the remaining surviving profile too.
+        assertEquals(true, AppScreenLaunch.retireIsolatedAppProfile(null, scope2))
         assertEquals(true, AppScreenLaunch.isRetiredIsolatedAppProfile(preReload))
-        assertEquals(true, AppScreenLaunch.isRetiredIsolatedAppProfile(postReload))
         assertEquals(false, AppScreenLaunch.isRetiredIsolatedAppProfile(otherProfile))
     }
 

@@ -116,7 +116,7 @@ interface NotificationWiring {
 /** Pending `/install` handoff received via Universal Link, App Link, or `takosumi://install`. */
 interface InstallHandoffWiring {
   readonly pending: () => TakosumiInstallHandoff | undefined;
-  readonly clear: () => void;
+  readonly clear: (expected?: TakosumiInstallHandoff) => void;
 }
 
 /** How apps open: the router, its chooser, recent apps and bar actions. */
@@ -221,7 +221,8 @@ function startTakosumiMobile(appHome: boolean) {
     createSignal<TakosumiInstallHandoff>();
   const installHandoff: InstallHandoffWiring = {
     pending: pendingInstallHandoff,
-    clear: () => setPendingInstallHandoff(undefined),
+    clear: (expected) =>
+      setPendingInstallHandoff((current) => (!expected || current === expected ? undefined : current)),
   };
   const router = createOpenRouter({
     opener,
@@ -263,8 +264,11 @@ function startTakosumiMobile(appHome: boolean) {
         setPendingAction(undefined);
       }
       setContext(next);
-      // A link that arrived before the session was restored opens now.
-      if (next) void deepLinks.sessionReady();
+      // A link or app-home bar action that arrived before the session was restored opens now.
+      if (next) {
+        void deepLinks.sessionReady();
+        if (appHome) takeAction();
+      }
     },
     context,
     chooser,
@@ -290,8 +294,10 @@ function startTakosumiMobile(appHome: boolean) {
       })
       .catch(() => undefined);
   };
-  void opener.onActionPending(takeAction).catch(() => undefined);
-  takeAction();
+  void opener.onActionPending(() => {
+    if (!appHome || context()) takeAction();
+  }).catch(() => undefined);
+  if (!appHome) takeAction();
   // Keep the native push adapter available in app-home too so sign-out cleanup
   // and startup reconciliation always remove retired push subscriptions; only
   // notification UI and tap navigation stay disabled in app-home.
@@ -626,7 +632,7 @@ function TakosumiControlHome(props: {
     const resolution = resolveInstallHandoffTargetUrl(handoff, activeSession());
     if (!resolution.ok) return;
     const opened = await openTakosumiPage(resolution.url);
-    if (opened) props.installHandoff.clear();
+    if (opened) props.installHandoff.clear(handoff);
   }
 
   function openRun(run: MobileRun) {
@@ -851,7 +857,7 @@ function TakosumiControlHome(props: {
                 <button
                   type="button"
                   class="text-button"
-                  onClick={() => props.installHandoff.clear()}
+                  onClick={() => props.installHandoff.clear(handoff())}
                 >
                   キャンセル
                 </button>

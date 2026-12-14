@@ -180,9 +180,12 @@ internal object AppScreenRules {
         if (!rawUrl.startsWith("https://", ignoreCase = true)) return false
         val origin = originOf(rawUrl) ?: return false
         if ((!webHome && origin != appOrigin) || isShellHost(hostOf(origin))) return false
-        if (webHome) {
-            val path = runCatching { java.net.URI(rawUrl).rawPath }.getOrNull() ?: return false
-            if (path in ACCOUNTS_SIGN_IN_PATHS || path == "/install") return false
+        val path = if (webHome) {
+            val rawPath = runCatching { java.net.URI(rawUrl).rawPath }.getOrNull() ?: return false
+            if (rawPath in ACCOUNTS_SIGN_IN_PATHS || rawPath == "/install") return false
+            rawPath
+        } else {
+            null
         }
         if (rawUrl.any { it.isWhitespace() }) return false
         val query = rawUrl.substringAfter('?', "")
@@ -192,6 +195,12 @@ internal object AppScreenRules {
             val name = decode(pair.substringBefore('=')) ?: return false
             val value = decode(if (pair.contains('=')) pair.substringAfter('=') else "") ?: return false
             if (isCredential(name, value)) return false
+            if (webHome) {
+                val lower = name.lowercase()
+                if (lower == "handoff_nonce" || lower == "return_uri" ||
+                    (path == "/new" && (lower == "source" || lower == "git"))
+                ) return false
+            }
         }
         return true
     }
@@ -285,7 +294,62 @@ internal object AppScreenRules {
             return !uri.host.isNullOrEmpty()
         }
         val path = uri.rawPath?.trimStart('/') ?: ""
-        return !uri.host.isNullOrEmpty() || path.isNotEmpty()
+        return !uri.host.isNullOrEmpty() || !uri.rawAuthority.isNullOrEmpty() || path.isNotEmpty()
+    }
+
+    private fun isValidHttpsGitUrl(value: String): Boolean {
+        if (value.isEmpty() || value.trim() != value || !value.startsWith("https://") ||
+            utf8ByteLength(value) > 2_048 || hasUnsafeInstallBytes(value) ||
+            value.contains('?') || value.contains('#') || hasRawUserInfo(value)
+        ) return false
+        val uri = runCatching { java.net.URI(value) }.getOrNull() ?: return false
+        val path = uri.rawPath ?: return false
+        return uri.scheme.equals("https", ignoreCase = true) &&
+            !uri.host.isNullOrEmpty() &&
+            uri.rawUserInfo == null &&
+            uri.rawQuery == null &&
+            uri.rawFragment == null &&
+            path != "/" && path.length > 1
+    }
+
+    private fun parsePackedSource(value: String): Pair<Boolean, Boolean>? {
+        if (value.isEmpty() || value.trim() != value || utf8ByteLength(value) > 2_048 ||
+            hasUnsafeInstallBytes(value) || !value.startsWith("git::")
+        ) return null
+        val rest = value.removePrefix("git::")
+        if (rest.contains('#')) return null
+        val baseAndSubdir: String
+        var hasRef = false
+        val qIdx = rest.indexOf('?')
+        if (qIdx >= 0) {
+            baseAndSubdir = rest.substring(0, qIdx)
+            val query = rest.substring(qIdx + 1)
+            val pairs = query.split('&').filter { it.isNotEmpty() }
+            if (pairs.size != 1) return null
+            val sep = pairs[0].indexOf('=')
+            val key = decode(if (sep < 0) pairs[0] else pairs[0].substring(0, sep)) ?: return null
+            val refVal = decode(if (sep < 0) "" else pairs[0].substring(sep + 1)) ?: return null
+            if (key != "ref" || refVal.isEmpty() || refVal.trim() != refVal ||
+                utf8ByteLength(refVal) > 512 || hasUnsafeInstallBytes(refVal)
+            ) return null
+            hasRef = true
+        } else {
+            baseAndSubdir = rest
+        }
+        if (!baseAndSubdir.startsWith("https://")) return null
+        val subdirIdx = baseAndSubdir.indexOf("//", startIndex = "https://".length)
+        val gitPart: String
+        var hasSubdir = false
+        if (subdirIdx >= 0) {
+            gitPart = baseAndSubdir.substring(0, subdirIdx)
+            val subdir = baseAndSubdir.substring(subdirIdx + 2)
+            if (!isCanonicalRepoDirPath(subdir)) return null
+            hasSubdir = true
+        } else {
+            gitPart = baseAndSubdir
+        }
+        if (!isValidHttpsGitUrl(gitPart)) return null
+        return hasSubdir to hasRef
     }
 
     /**
@@ -308,7 +372,11 @@ internal object AppScreenRules {
         if (query.isEmpty()) return false
         val seen = mutableSetOf<String>()
         var hasSource = false
+        var sourceHasSubdir = false
+        var sourceHasRef = false
         var hasGit = false
+        var hasRef = false
+        var hasPath = false
         var hasProduct = false
         var hasReturnUri = false
         var hasNonce = false
@@ -322,10 +390,28 @@ internal object AppScreenRules {
                 value.trim() != value || hasUnsafeInstallBytes(value)
             ) return false
             when (key) {
-                "source" -> hasSource = true
-                "git" -> hasGit = true
-                "ref", "name" -> Unit
-                "sourcePath", "path" -> if (!isCanonicalRepoDirPath(value)) return false
+                "source" -> {
+                    val (sub, r) = parsePackedSource(value) ?: return false
+                    hasSource = true
+                    sourceHasSubdir = sub
+                    sourceHasRef = r
+                }
+                "git" -> {
+                    if (!isValidHttpsGitUrl(value)) return false
+                    hasGit = true
+                }
+                "ref" -> {
+                    if (utf8ByteLength(value) > 512) return false
+                    hasRef = true
+                }
+                "name" -> {
+                    if (utf8ByteLength(value) > 96) return false
+                }
+                "sourcePath" -> if (!isCanonicalRepoDirPath(value)) return false
+                "path" -> {
+                    if (!isCanonicalRepoDirPath(value)) return false
+                    hasPath = true
+                }
                 "product" -> {
                     if (!HANDOFF_PRODUCT_PATTERN.matches(value)) return false
                     hasProduct = true
@@ -342,6 +428,7 @@ internal object AppScreenRules {
             }
         }
         if (hasSource == hasGit) return false
+        if ((sourceHasSubdir && hasPath) || (sourceHasRef && hasRef)) return false
         if (hasProduct != hasReturnUri) return false
         if (hasNonce && !hasProduct) return false
         return true

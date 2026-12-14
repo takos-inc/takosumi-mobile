@@ -901,6 +901,7 @@ final class AppScreenCoordinator {
     private var isolatedStores: [String: WKWebsiteDataStore] = [:]
     private var clearingProfiles: Set<String> = []
     private var sessions: [String: AppScreenSession] = [:]
+    private var suspendedPopups: [String: [AppScreenSession]] = [:]
     private var order: [String] = []
     private var visibleKeys: Set<String> = []
     private weak var screen: AppScreenViewController?
@@ -965,15 +966,23 @@ final class AppScreenCoordinator {
         let scope = request.scope
         let appOrigin = request.appOrigin
         let webHome = request.webHome
-        // Only an app opened as itself (tile, recent) keeps its last page; a
-        // deep-linked page never becomes it.
-        session.navigator.onCommitted = request.resume ? { url in
+        // Only an app opened as itself (tile, recent) or a Web home keeps its
+        // last page; a one-shot /install handoff itself is excluded by policy
+        // while subsequent ordinary navigation on that Web home still saves.
+        session.navigator.onCommitted = (request.resume || request.webHome) ? { url in
             AppScreenResume.record(url, key: key, scope: scope, appOrigin: appOrigin, webHome: webHome)
         } : nil
         touch(session.key)
 #if DEBUG
         session.navigator.witnessOpen(reused: existing != nil, kept: keep, resume: request.resume)
 #endif
+        let restoredPopups: [AppScreenSession]
+        if keep {
+            restoredPopups = (suspendedPopups.removeValue(forKey: session.key) ?? []).filter { sessions[$0.key] === $0 }
+        } else {
+            clearSuspendedPopups(for: session.key)
+            restoredPopups = []
+        }
         if !keep {
             let start = (request.resume ? AppScreenResume.recall(request) : nil) ?? request.url
 #if DEBUG
@@ -993,7 +1002,11 @@ final class AppScreenCoordinator {
             controller.modalPresentationStyle = .fullScreen
             controller.loadViewIfNeeded()
             screen = controller
-            topmost(from: presenter).present(controller, animated: true)
+            topmost(from: presenter).present(controller, animated: true) {
+                if !restoredPopups.isEmpty {
+                    controller.restorePopupChain(restoredPopups)
+                }
+            }
 #if DEBUG
             // The UIKit invocation returned, not its presentation completion.
             AppScreenNavigationWitness.recordPresentation(.requested, screen: controller.witnessScreen,
@@ -1015,11 +1028,23 @@ final class AppScreenCoordinator {
         return session
     }
 
+    func suspendPopups(for key: String, popups: [AppScreenSession]) {
+        clearSuspendedPopups(for: key)
+        let live = popups.filter { sessions[$0.key] === $0 }
+        if !live.isEmpty { suspendedPopups[key] = live }
+    }
+
+    private func clearSuspendedPopups(for key: String) {
+        guard let popups = suspendedPopups.removeValue(forKey: key) else { return }
+        for popup in popups { remove(popup.key) }
+    }
+
     func showShell() {
         screen?.dismissToShell()
     }
 
     func remove(_ key: String) {
+        clearSuspendedPopups(for: key)
         guard let session = sessions.removeValue(forKey: key) else { return }
         order.removeAll { $0 == key }
         visibleKeys.remove(key)
@@ -1588,9 +1613,25 @@ final class AppScreenViewController: UIViewController {
         pendingDialog?.cancel()
     }
 
-    /// Back to the Takosumi home; the page stays alive for the next switch.
+    /// Back to the Takosumi home while preserving both the main screen and any
+    /// live popup sessions so cancelling a handoff returns without losing work.
     func dismissToShell() {
-        switchApps()
+        let popups = popupChain()
+        for popupScreen in popups {
+            popupScreen.pendingDialog?.cancel()
+        }
+        pendingDialog?.cancel()
+        coordinator.suspendPopups(for: session.key, popups: popups.map { $0.session })
+        presentingViewController?.dismiss(animated: true)
+    }
+
+    func restorePopupChain(_ popups: [AppScreenSession]) {
+        guard let first = popups.first, presentingViewController != nil, !isBeingDismissed else { return }
+        let popupController = AppScreenViewController(coordinator: coordinator, session: first)
+        popupController.modalPresentationStyle = .fullScreen
+        present(popupController, animated: false) {
+            popupController.restorePopupChain(Array(popups.dropFirst()))
+        }
     }
 
     private func switchApps() {

@@ -6,7 +6,7 @@ import {
   requestPermissions,
   scan,
 } from "@tauri-apps/plugin-barcode-scanner";
-import { authenticate } from "@tauri-apps/plugin-biometric";
+import { authenticate, checkStatus } from "@tauri-apps/plugin-biometric";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { getCurrent, onOpenUrl } from "@tauri-apps/plugin-deep-link";
 import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
@@ -21,6 +21,7 @@ import { load } from "@tauri-apps/plugin-store";
 import { Stronghold } from "@tauri-apps/plugin-stronghold";
 import {
   createTauriMobileDefaultProductBridge,
+  createTauriSafeFetch,
   detectTauriRuntime,
   isTauriMobilePlatform,
   type NativeBridge,
@@ -89,36 +90,13 @@ export function createProductPushNative(): PushNative | undefined {
   });
 }
 
-/**
- * Wraps `@tauri-apps/plugin-http` `fetch` so callers requesting `redirect: "error"`
- * or `redirect: "manual"` are honored: `tauri-plugin-http` ignores the standard
- * `RequestInit.redirect` option and only disables redirects via `maxRedirections: 0`.
- */
-export function createGuardedTauriFetch(
-  baseFetch: (
-    input: Parameters<typeof fetch>[0],
-    init?: Parameters<typeof fetch>[1] & { maxRedirections?: number },
-  ) => Promise<Response>,
-): typeof fetch {
-  return (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
-    const redirect = init?.redirect ?? (input instanceof Request ? input.redirect : undefined);
-    if (redirect !== "error" && redirect !== "manual") {
-      return await baseFetch(input, init);
-    }
-    const response = await baseFetch(input, { ...init, maxRedirections: 0 });
-    if (redirect === "error" && (response.status === 301 || response.status === 302 ||
-      response.status === 303 || response.status === 307 || response.status === 308)) {
-      throw new TypeError("Unexpected redirect response.");
-    }
-    return response;
-  }) as typeof fetch;
-}
-
 export function createProductNativeBridge(): NativeBridge {
   if (isUnsupportedTauriDesktop()) {
     throw new Error("Takosumi Mobile supports only iOS and Android.");
   }
-  if (detectTauriRuntime()) globalThis.fetch = createGuardedTauriFetch(tauriFetch);
+  if (detectTauriRuntime()) {
+    globalThis.fetch = createTauriSafeFetch(tauriFetch) as typeof fetch;
+  }
   const opener = { openUrl };
   return createTauriMobileDefaultProductBridge({
     productAdapter,
@@ -137,7 +115,7 @@ export function createProductNativeBridge(): NativeBridge {
       checkPermissions,
       requestPermissions,
     },
-    biometric: { authenticate },
+    biometric: { authenticate, checkStatus },
     clipboard: { writeText },
   });
 }

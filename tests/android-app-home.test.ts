@@ -327,3 +327,42 @@ test("resolvePendingAction restores original launcher entry key and rejects stal
   expect(home.resolvePendingAction({ kind: "choose", key: nativeKey, url: sample.url, reason: "change" }))
     .toBeUndefined();
 });
+
+test("resolvePendingAction survives a JS document reload via sessionStorage and still drops after retirement", async () => {
+  const store = new Map<string, string>();
+  const sharedSessionStorage: Pick<Storage, "getItem" | "setItem"> = {
+    getItem: (key) => store.get(key) ?? null,
+    setItem: (key, value) => { store.set(key, value); },
+  };
+  const opened: AppScreenOpenRequest[] = [];
+  const makeController = (active: () => string | undefined) =>
+    androidAppHomeScreens({
+      opener: createAppScreenOpener({
+        platform: "android",
+        invoke: async <T,>(_command: string, args?: Record<string, unknown>) => {
+          opened.push(args?.payload as AppScreenOpenRequest);
+          return undefined as T;
+        },
+        openExternalUrl: async () => {},
+      }),
+      activeScope: active,
+      newProfile: () => firstProfile,
+      retireProfile: async () => {},
+      sessionStorage: sharedSessionStorage,
+    });
+
+  const beforeReload = makeController(() => work);
+  await beforeReload.opener.open(sample);
+  const nativeKey = opened[0]!.key;
+
+  // Simulate JS reload after switching clients and returning to app-home.
+  const afterReload = makeController(() => work);
+  expect(afterReload.resolvePendingAction({ kind: "choose", key: nativeKey, url: sample.url, reason: "change" }))
+    .toEqual({ kind: "choose", key: sample.key, url: sample.url, reason: "change" });
+
+  // Retiring the scope removes the persisted binding so a later reload rejects it.
+  await afterReload.retire(work);
+  const afterSignOut = makeController(() => work);
+  expect(afterSignOut.resolvePendingAction({ kind: "choose", key: nativeKey, url: sample.url, reason: "change" }))
+    .toBeUndefined();
+});

@@ -56,9 +56,39 @@ export function isInstallHandoffDeepLinkCandidate(raw: string): boolean {
 }
 
 const utf8Encoder = new TextEncoder();
+const HANDLED_CURRENT_INSTALL_HANDOFF_KEY = "takosumi.install-handoff.handled-current.v1";
 
 function utf8ByteLength(value: string): number {
   return utf8Encoder.encode(value).length;
+}
+
+function defaultSessionStorage(): Pick<Storage, "getItem" | "setItem"> | undefined {
+  try {
+    return typeof sessionStorage !== "undefined" ? sessionStorage : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function readHandledCurrentHandoff(
+  storage: Pick<Storage, "getItem"> | undefined,
+): string | undefined {
+  try {
+    return storage?.getItem(HANDLED_CURRENT_INSTALL_HANDOFF_KEY) ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function writeHandledCurrentHandoff(
+  storage: Pick<Storage, "setItem"> | undefined,
+  raw: string,
+): void {
+  try {
+    storage?.setItem(HANDLED_CURRENT_INSTALL_HANDOFF_KEY, raw);
+  } catch {
+    /* Best-effort reload deduplication within the current process. */
+  }
 }
 
 /**
@@ -70,9 +100,11 @@ export function hasValidInstallHandoffBytes(
   fullUrl?: string,
 ): boolean {
   if (fullUrl !== undefined && utf8ByteLength(fullUrl) > 4_096) return false;
-  for (const field of [handoff.source, handoff.git, handoff.ref, handoff.name]) {
-    if (field !== undefined && utf8ByteLength(field) > 4_096) return false;
+  for (const field of [handoff.source, handoff.git]) {
+    if (field !== undefined && utf8ByteLength(field) > 2_048) return false;
   }
+  if (handoff.ref !== undefined && utf8ByteLength(handoff.ref) > 512) return false;
+  if (handoff.name !== undefined && utf8ByteLength(handoff.name) > 96) return false;
   for (const repoPath of [handoff.sourcePath, handoff.path]) {
     if (repoPath !== undefined && utf8ByteLength(repoPath) > 1_024) return false;
   }
@@ -124,9 +156,12 @@ export function parseInstallHandoffDeepLink(
 export function withInstallHandoffDeepLinks(
   bridge: NativeBridge,
   onInstallHandoff: (result: ParsedInstallHandoffDeepLink) => void,
+  options: { readonly sessionStorage?: Pick<Storage, "getItem" | "setItem"> } = {},
 ): NativeBridge {
   const handledLaunchPayloads = new Set<string>();
   const onLaunchPayload = bridge.onLaunchPayload;
+  const storage = "sessionStorage" in options ? options.sessionStorage : defaultSessionStorage();
+  let liveHandoffSeen = false;
 
   const intercept = (
     payload: string,
@@ -134,10 +169,15 @@ export function withInstallHandoffDeepLinks(
   ): string | undefined => {
     const parsed = parseInstallHandoffDeepLink(payload);
     if (!parsed) return payload;
-    if (isInitialLaunch && handledLaunchPayloads.has(payload)) {
-      return undefined;
+    if (isInitialLaunch) {
+      if (liveHandoffSeen) return undefined;
+      if (handledLaunchPayloads.has(payload)) return undefined;
+      if (readHandledCurrentHandoff(storage) === payload) return undefined;
+    } else {
+      liveHandoffSeen = true;
     }
     handledLaunchPayloads.add(payload);
+    writeHandledCurrentHandoff(storage, payload);
     onInstallHandoff(parsed);
     if (parsed.ok && parsed.handoff.targetHostUrl) {
       return createMobileConnectUrl({
@@ -242,13 +282,18 @@ export async function subscribeWebHomeInstallHandoff(
     result: ParsedInstallHandoffDeepLink,
     meta: { readonly fromCurrent: boolean },
   ) => void,
-  options: { readonly isPending?: () => boolean } = {},
+  options: {
+    readonly isPending?: () => boolean;
+    readonly onRepeatLiveHandoff?: (result: ParsedInstallHandoffDeepLink) => void;
+    readonly sessionStorage?: Pick<Storage, "getItem" | "setItem">;
+  } = {},
 ): Promise<() => void> {
   let disposed = false;
   let lastRawUrl: string | undefined;
   let liveRevision = 0;
   let initialSeen = new Set<string>();
   let unlisten: (() => void) | undefined;
+  const storage = "sessionStorage" in options ? options.sessionStorage : defaultSessionStorage();
 
   const deliver = (urls: readonly string[] | null | undefined, fromCurrent: boolean) => {
     if (disposed || !urls?.length) return;
@@ -256,12 +301,18 @@ export async function subscribeWebHomeInstallHandoff(
       if (typeof raw !== "string") continue;
       const parsed = parseInstallHandoffDeepLink(raw);
       if (!parsed) continue;
-      if (fromCurrent && initialSeen.has(raw)) continue;
+      if (fromCurrent && (initialSeen.has(raw) || readHandledCurrentHandoff(storage) === raw)) {
+        continue;
+      }
       if (!fromCurrent) {
         initialSeen.add(raw);
         liveRevision += 1;
       }
-      if (raw === lastRawUrl && options.isPending?.()) continue;
+      writeHandledCurrentHandoff(storage, raw);
+      if (raw === lastRawUrl && options.isPending?.()) {
+        if (!fromCurrent) options.onRepeatLiveHandoff?.(parsed);
+        return;
+      }
       lastRawUrl = raw;
       onInstallHandoff(parsed, { fromCurrent });
       return;

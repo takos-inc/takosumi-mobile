@@ -27,7 +27,7 @@ permissions:
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
   # The same sibling revisions as ci.yml (a unit test keeps them equal).
-  MOBILE_KIT_SOURCE_REF: 5f178a47d0cf97c5e47f88fb2620dbc8b82e87f2
+  MOBILE_KIT_SOURCE_REF: 310285d47cb1fe8cacb4e4be49e26281250fb9e8
   TAKOSUMI_SOURCE_REF: d6347b169dc04f5036218cfb59a7e91b7d489176
 
 jobs:

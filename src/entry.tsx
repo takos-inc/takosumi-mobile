@@ -78,15 +78,21 @@ if (!web) {
         setPermissionPrompts(createWebPermissionPrompts(invoke));
       }
     }).catch(() => { /* Unsupported engines must not advertise data deletion. */ });
+    const foregroundShellForValidHandoff = (result: ParsedInstallHandoffDeepLink) => {
+      if (result.ok && (os === "ios" || os === "android")) {
+        void invoke("plugin:app-screen|show_shell").catch(() => undefined);
+      }
+    };
     void subscribeWebHomeInstallHandoff(
       { getCurrent, onOpenUrl },
       (result, meta) => {
         setPendingInstallHandoff(result);
-        if (!meta.fromCurrent && (os === "ios" || os === "android")) {
-          void invoke("plugin:app-screen|show_shell").catch(() => undefined);
-        }
+        if (!meta.fromCurrent) foregroundShellForValidHandoff(result);
       },
-      { isPending: () => pendingInstallHandoff() !== undefined },
+      {
+        isPending: () => pendingInstallHandoff() !== undefined,
+        onRepeatLiveHandoff: foregroundShellForValidHandoff,
+      },
     );
   }
   render(() => <WebHome storage={storage} allowLegacyMobile={os === "android" || os === "ios"}

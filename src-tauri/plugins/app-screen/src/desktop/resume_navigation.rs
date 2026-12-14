@@ -578,10 +578,18 @@ mod tests {
         );
         state.observe(Some("https://sumi.example/install?source=yurucommu"));
         state.observe_history(Some("https://sumi.example/install?source=yurucommu"));
-        assert_eq!(*saved.borrow(), ["https://app.example/document/1"]);
         state.begin(3);
         state.commit(3, false);
-        state.finish(3, true, Some("https://sumi.example/apps/yurucommu"));
+        state.finish(
+            3,
+            true,
+            Some("https://sumi.example/new?source=yurucommu&product=yurucommu&return_uri=yurucommu%3A%2F%2Fconnect&handoff_nonce=abcdefghijklmnop1234"),
+        );
+        state.observe_history(Some("https://sumi.example/new?source=yurucommu"));
+        assert_eq!(*saved.borrow(), ["https://app.example/document/1"]);
+        state.begin(4);
+        state.commit(4, false);
+        state.finish(4, true, Some("https://sumi.example/apps/yurucommu"));
         assert_eq!(
             *saved.borrow(),
             [

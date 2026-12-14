@@ -341,6 +341,16 @@ export function isRememberableAppScreenUrl(
     if (!pair) continue;
     const parsed = queryPair(pair);
     if (!parsed || isCredentialPair(parsed)) return false;
+    if (webHome) {
+      const lower = parsed.name.toLowerCase();
+      if (
+        lower === "handoff_nonce" ||
+        lower === "return_uri" ||
+        (url.pathname === "/new" && (lower === "source" || lower === "git"))
+      ) {
+        return false;
+      }
+    }
   }
   return true;
 }

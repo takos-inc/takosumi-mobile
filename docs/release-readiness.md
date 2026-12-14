@@ -30,7 +30,7 @@ Operator checklist for shipping `com.takosumi` (Takosumi App) to Apple App Store
 ## 3. Push Delivery (APNs & FCM) / プッシュ通知配信
 
 - **Relay / リレー**: Deploy `relay/` with production APNs `.p8` credentials and FCM HTTP v1 service account credentials (never stored in Git). Set `VITE_TAKOSUMI_PUSH_RELAY_ORIGIN` in the release build environment.
-- **iOS**: Enable Push Notifications capability on `com.takosumi` and initialize with `env -u NODE_ENV bun run tauri:ios:init:release` (which passes `--apple-environment production`) so the generated `.entitlements` and signed archive both carry `aps-environment = production`. Verify foreground remote banners (`UNPushNotificationTrigger`), background, terminated, tap-to-open, and token rotation.
+- **iOS**: Enable Push Notifications capability on `com.takosumi` and initialize with `env -u NODE_ENV bun run tauri:ios:init:release` (which passes `--apple-environment production`) so the generated `.entitlements` carries `aps-environment = production` and `Info.plist` carries `TakosApnsEnvironment = production` (for App Store builds where Apple strips `embedded.mobileprovision`). Verify foreground remote banners (`UNPushNotificationTrigger`), background, terminated, tap-to-open, and token rotation.
 - **Android**: Supply release `google-services.json` locally/in CI release secret storage (never committed). Debug builds without `google-services.json` degrade safely (`push_unavailable`) without crashing. Verify foreground, background, terminated, tap-to-open, and token rotation.
 
 ## 4. Native Build, Signing & Store Requirements / ビルド・署名・ストア要件

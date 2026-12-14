@@ -263,14 +263,7 @@ internal object AppScreenLaunch {
             failedIsolatedAppRetirements.add(profile)
             return false
         }
-        var ok = !AppScreenRegistry.hasProfile(profile)
-        // Also retire any earlier process-local profiles owned by the same scope (e.g. before a JS reload).
-        val siblings = (isolatedApps.profilesForScope(scope) + AppScreenRegistry.isolatedProfilesForScope(scope))
-            .filter { it != profile && (!isolatedApps.isRetired(it) || AppScreenRegistry.hasProfile(it)) }
-        for (sibling in siblings) {
-            if (!retireIsolatedAppProfile(sibling, scope)) ok = false
-        }
-        return ok
+        return !AppScreenRegistry.hasProfile(profile)
     }
 
     private fun isAuthorizedIsolatedApp(request: ScreenRequest): Boolean {

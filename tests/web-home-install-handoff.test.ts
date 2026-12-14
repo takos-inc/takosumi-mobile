@@ -1,13 +1,14 @@
 import { expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { createTauriSafeFetch, type NativeBridge } from "@takosjp/mobile-kit";
 import installCases from "../src-tauri/plugins/app-screen/web-home-install-cases.json";
 import {
   parseInstallHandoffDeepLink,
   subscribeWebHomeInstallHandoff,
+  withInstallHandoffDeepLinks,
   type ParsedInstallHandoffDeepLink,
 } from "../src/install-handoff.ts";
-import { createGuardedTauriFetch } from "../src/native.ts";
 import { isRememberableAppScreenUrl } from "../src/url-policy.ts";
 import {
   OFFICIAL_TAKOSUMI_ORIGIN,
@@ -79,9 +80,9 @@ test("subscribeWebHomeInstallHandoff handles HTTPS /install, takosumi://install,
   const httpsInstall =
     "https://app.takosumi.com/install?git=https%3A%2F%2Fgithub.com%2Ftakos-inc%2Fyurucommu.git&product=yurucommu&return_uri=yurucommu%3A%2F%2Fconnect&handoff_nonce=abcdefghijklmnop1234";
   const customInstall =
-    "takosumi://install?source=yurumeet&product=yurumeet&return_uri=yurume%3A%2F%2Fconnect";
+    "takosumi://install?source=git%3A%3Ahttps%3A%2F%2Fgithub.com%2Ftakos-inc%2Fyurumeet.git&product=yurumeet&return_uri=yurume%3A%2F%2Fconnect";
   const malformedInstall =
-    "https://app.takosumi.com/install?source=yurucommu&extra=forged";
+    "https://app.takosumi.com/install?source=git%3A%3Ahttps%3A%2F%2Fgithub.com%2Ftakos-inc%2Fyurucommu.git&extra=forged";
 
   let listener: ((urls: readonly string[]) => void) | undefined;
   let pending: ParsedInstallHandoffDeepLink | undefined;
@@ -132,7 +133,7 @@ test("subscribeWebHomeInstallHandoff handles HTTPS /install, takosumi://install,
   expect(received[2]!.ok).toBe(true);
   if (received[2]!.ok) {
     expect(received[2]!.handoff.targetHostUrl).toBeUndefined();
-    expect(received[2]!.handoff.source).toBe("yurumeet");
+    expect(received[2]!.handoff.source).toBe("git::https://github.com/takos-inc/yurumeet.git");
   }
 
   // Malformed /install link is surfaced as an explicit rejection, never dropped into normal routing.
@@ -177,7 +178,7 @@ test("webHomeInstallRequest and openWebConnection preserve / default, open match
 
   // Confirmed HTTPS /install opens on matching saved connection with `resume: false`.
   const parsedOfficial = parseInstallHandoffDeepLink(
-    "https://app.takosumi.com/install?source=yurucommu&product=yurucommu&return_uri=yurucommu%3A%2F%2Fconnect",
+    "https://app.takosumi.com/install?source=git%3A%3Ahttps%3A%2F%2Fgithub.com%2Ftakos-inc%2Fyurucommu.git&product=yurucommu&return_uri=yurucommu%3A%2F%2Fconnect",
   );
   if (!parsedOfficial?.ok) throw new Error("expected valid handoff");
   await openWebConnection(OFFICIAL_CONN, invoke, parsedOfficial.handoff);
@@ -185,7 +186,7 @@ test("webHomeInstallRequest and openWebConnection preserve / default, open match
   expect(calls[1]!.args).toEqual({
     payload: {
       key: `web-home:${WORK_PROFILE}:https://app.takosumi.com`,
-      url: "https://app.takosumi.com/install?source=yurucommu&product=yurucommu&return_uri=yurucommu%3A%2F%2Fconnect",
+      url: "https://app.takosumi.com/install?source=git%3A%3Ahttps%3A%2F%2Fgithub.com%2Ftakos-inc%2Fyurucommu.git&product=yurucommu&return_uri=yurucommu%3A%2F%2Fconnect",
       title: "Takosumi",
       profile: WORK_PROFILE,
       scope: `web-home:${WORK_PROFILE}:https://app.takosumi.com`,
@@ -202,13 +203,13 @@ test("webHomeInstallRequest and openWebConnection preserve / default, open match
 
   // Host-agnostic takosumi://install can target a chosen saved connection (including self-hosted).
   const parsedAgnostic = parseInstallHandoffDeepLink(
-    "takosumi://install?source=takos&product=takos&return_uri=takos%3A%2F%2Fconnect",
+    "takosumi://install?source=git%3A%3Ahttps%3A%2F%2Fgithub.com%2Ftakos-inc%2Ftakos.git&product=takos&return_uri=takos%3A%2F%2Fconnect",
   );
   if (!parsedAgnostic?.ok) throw new Error("expected valid agnostic handoff");
   expect(webHomeInstallHostOrigin(parsedAgnostic.handoff)).toBeUndefined();
   await openWebConnection(SELF_CONN, invoke, parsedAgnostic.handoff);
   expect((calls[2]!.args!.payload as { url: string; profile: string }).url).toBe(
-    "https://self.example/install?source=takos&product=takos&return_uri=takos%3A%2F%2Fconnect",
+    "https://self.example/install?source=git%3A%3Ahttps%3A%2F%2Fgithub.com%2Ftakos-inc%2Ftakos.git&product=takos&return_uri=takos%3A%2F%2Fconnect",
   );
   expect((calls[2]!.args!.payload as { profile: string }).profile).toBe(SELF_PROFILE);
 
@@ -242,7 +243,7 @@ test("webHomeInstallRequest and openWebConnection preserve / default, open match
   ).toThrow();
 });
 
-test("createGuardedTauriFetch enforces maxRedirections: 0 for redirect error and manual", async () => {
+test("createTauriSafeFetch enforces maxRedirections: 0 for redirect error and manual while allowing 304", async () => {
   const seen: Array<{ redirect?: RequestRedirect; maxRedirections?: number }> = [];
   const fakeFetch = async (
     _input: Parameters<typeof fetch>[0],
@@ -251,7 +252,7 @@ test("createGuardedTauriFetch enforces maxRedirections: 0 for redirect error and
     seen.push({ redirect: init?.redirect, maxRedirections: init?.maxRedirections });
     return new Response(null, { status: 302, headers: { location: "https://evil.example/" } });
   };
-  const guarded = createGuardedTauriFetch(fakeFetch);
+  const guarded = createTauriSafeFetch(fakeFetch);
 
   const manual = await guarded("https://app.takosumi.com/", { redirect: "manual" });
   expect(manual.status).toBe(302);
@@ -264,13 +265,102 @@ test("createGuardedTauriFetch enforces maxRedirections: 0 for redirect error and
   expect(seen[2]!.maxRedirections).toBeUndefined();
 
   // 304 Not Modified is not a redirect and must pass even with redirect: "error".
-  const notModified = createGuardedTauriFetch(async () => new Response(null, { status: 304 }));
+  const notModified = createTauriSafeFetch(async () => new Response(null, { status: 304 }));
   expect((await notModified("https://app.takosumi.com/", { redirect: "error" })).status).toBe(304);
 });
 
+test("subscribeWebHomeInstallHandoff suppresses dismissed getCurrent across reload and surfaces repeat live taps", async () => {
+  const url = "https://app.takosumi.com/install?source=git%3A%3Ahttps%3A%2F%2Fgithub.com%2Ftakos-inc%2Fyurucommu.git";
+  const store = new Map<string, string>();
+  const sharedSessionStorage: Pick<Storage, "getItem" | "setItem"> = {
+    getItem: (key) => store.get(key) ?? null,
+    setItem: (key, value) => { store.set(key, value); },
+  };
+  let listener: ((urls: readonly string[]) => void) | undefined;
+  let pending: ParsedInstallHandoffDeepLink | undefined;
+  const delivered: ParsedInstallHandoffDeepLink[] = [];
+  const repeated: ParsedInstallHandoffDeepLink[] = [];
+
+  const firstDispose = await subscribeWebHomeInstallHandoff(
+    {
+      getCurrent: async () => [url],
+      async onOpenUrl(handler) {
+        listener = handler;
+        return () => { listener = undefined; };
+      },
+    },
+    (result) => {
+      pending = result;
+      delivered.push(result);
+    },
+    {
+      isPending: () => pending !== undefined,
+      onRepeatLiveHandoff: (result) => repeated.push(result),
+      sessionStorage: sharedSessionStorage,
+    },
+  );
+  expect(delivered).toHaveLength(1);
+  // Tapping the identical link again while pending triggers onRepeatLiveHandoff without replacing pending.
+  listener?.([url]);
+  expect(delivered).toHaveLength(1);
+  expect(repeated).toHaveLength(1);
+  firstDispose();
+
+  // Simulating client-switch reload after dismissing: the same getCurrent snapshot must NOT reappear.
+  pending = undefined;
+  const afterReload: ParsedInstallHandoffDeepLink[] = [];
+  const secondDispose = await subscribeWebHomeInstallHandoff(
+    {
+      getCurrent: async () => [url],
+      async onOpenUrl(handler) {
+        listener = handler;
+        return () => { listener = undefined; };
+      },
+    },
+    (result) => afterReload.push(result),
+    { isPending: () => false, sessionStorage: sharedSessionStorage },
+  );
+  expect(afterReload).toHaveLength(0);
+  // A fresh live tap of the same URL still delivers after reload.
+  listener?.([url]);
+  expect(afterReload).toHaveLength(1);
+  secondDispose();
+});
+
+test("withInstallHandoffDeepLinks ignores stale getLaunchPayload snapshot after a newer live install handoff", async () => {
+  const staleUrl = "https://app.takosumi.com/install?source=git%3A%3Ahttps%3A%2F%2Fgithub.com%2Ftakos-inc%2Fstale-app.git";
+  const newerUrl = "https://app.takosumi.com/install?source=git%3A%3Ahttps%3A%2F%2Fgithub.com%2Ftakos-inc%2Fnewer-app.git";
+  const currentGate = Promise.withResolvers<string | undefined>();
+  let liveHandler: ((payload: string) => void) | undefined;
+  const received: string[] = [];
+
+  const wrapped = withInstallHandoffDeepLinks(
+    {
+      capabilities: {} as NativeBridge["capabilities"],
+      getLaunchPayload: () => currentGate.promise,
+      onLaunchPayload: async (handler) => {
+        liveHandler = handler;
+        return () => { liveHandler = undefined; };
+      },
+      openExternalUrl: async () => {},
+    },
+    (result) => {
+      if (result.ok && result.handoff.source) received.push(result.handoff.source);
+    },
+    { sessionStorage: undefined },
+  );
+
+  await wrapped.onLaunchPayload!(() => {});
+  const initialPromise = wrapped.getLaunchPayload();
+  liveHandler?.(newerUrl);
+  currentGate.resolve(staleUrl);
+  expect(await initialPromise).toBeUndefined();
+  expect(received).toEqual(["git::https://github.com/takos-inc/newer-app.git"]);
+});
+
 test("subscribeWebHomeInstallHandoff discards stale getCurrent snapshot if a live event arrives first", async () => {
-  const staleUrl = "https://app.takosumi.com/install?source=stale-app";
-  const newerUrl = "https://app.takosumi.com/install?source=newer-app";
+  const staleUrl = "https://app.takosumi.com/install?source=git%3A%3Ahttps%3A%2F%2Fgithub.com%2Ftakos-inc%2Fstale-app.git";
+  const newerUrl = "https://app.takosumi.com/install?source=git%3A%3Ahttps%3A%2F%2Fgithub.com%2Ftakos-inc%2Fnewer-app.git";
   const currentGate = Promise.withResolvers<readonly string[]>();
   let listener: ((urls: readonly string[]) => void) | undefined;
   const delivered: Array<{ source?: string; fromCurrent: boolean }> = [];
@@ -289,6 +379,7 @@ test("subscribeWebHomeInstallHandoff discards stale getCurrent snapshot if a liv
         fromCurrent: meta.fromCurrent,
       });
     },
+    { sessionStorage: undefined },
   );
   // Wait a microtask so onOpenUrl is subscribed while getCurrent() is still pending.
   await Promise.resolve();
@@ -297,12 +388,17 @@ test("subscribeWebHomeInstallHandoff discards stale getCurrent snapshot if a liv
   const dispose = await subPromise;
   dispose();
 
-  expect(delivered).toEqual([{ source: "newer-app", fromCurrent: false }]);
+  expect(delivered).toEqual([{ source: "git::https://github.com/takos-inc/newer-app.git", fromCurrent: false }]);
 });
 
-test("WebHome resume eligibility excludes one-shot /install handoff paths", () => {
+test("WebHome resume eligibility excludes one-shot /install and redirected /new handoff routes", () => {
   expect(isRememberableAppScreenUrl("https://app.takosumi.com/install?source=yurucommu", "https://app.takosumi.com", true)).toBe(false);
   expect(isRememberableAppScreenUrl("https://app.takosumi.com/install", "https://app.takosumi.com", true)).toBe(false);
+  expect(isRememberableAppScreenUrl("https://app.takosumi.com/new?source=yurucommu", "https://app.takosumi.com", true)).toBe(false);
+  expect(isRememberableAppScreenUrl("https://app.takosumi.com/new?git=https%3A%2F%2Fgithub.com%2Ftakos-inc%2Fyurucommu.git&return_uri=yurucommu%3A%2F%2Fconnect&handoff_nonce=abcdefghijklmnop1234", "https://app.takosumi.com", true)).toBe(false);
+  expect(isRememberableAppScreenUrl("https://app.takosumi.com/any?handoff_nonce=abcdefghijklmnop1234", "https://app.takosumi.com", true)).toBe(false);
+  expect(isRememberableAppScreenUrl("https://app.takosumi.com/any?return_uri=yurucommu%3A%2F%2Fconnect", "https://app.takosumi.com", true)).toBe(false);
+  expect(isRememberableAppScreenUrl("https://notes.example/new", "https://app.takosumi.com", true)).toBe(true);
   expect(isRememberableAppScreenUrl("https://app.takosumi.com/apps/yurucommu", "https://app.takosumi.com", true)).toBe(true);
 });
 
@@ -361,8 +457,9 @@ test("iOS App Icons are opaque RGB (colorType=2) and minimumSystemVersion is exp
   const files = readdirSync(iosIconsDir).filter((name) => name.endsWith(".png"));
   expect(files.length).toBeGreaterThanOrEqual(18);
   for (const name of files) {
-    const header = readFileSync(join(iosIconsDir, name)).subarray(0, 26);
-    expect(header[25]).toBe(2);
+    const bytes = readFileSync(join(iosIconsDir, name));
+    expect(bytes[25]).toBe(2);
+    expect(bytes.includes(Buffer.from("tRNS"))).toBe(false);
   }
   const tauriConf = JSON.parse(
     readFileSync(join(import.meta.dir, "..", "src-tauri", "tauri.conf.json"), "utf8"),
