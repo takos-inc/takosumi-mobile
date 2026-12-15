@@ -39,6 +39,7 @@ import {
   type PushListen,
   type PushNative,
 } from "./push-native.ts";
+import { installTauriGlobalFetch } from "./tauri-global-fetch.ts";
 
 export function isUnsupportedTauriDesktop(): boolean {
   return detectTauriRuntime() && !isTauriMobilePlatform(platform());
@@ -95,7 +96,7 @@ export function createProductNativeBridge(): NativeBridge {
     throw new Error("Takosumi Mobile supports only iOS and Android.");
   }
   if (detectTauriRuntime()) {
-    globalThis.fetch = createTauriSafeFetch(tauriFetch) as typeof fetch;
+    installTauriGlobalFetch(createTauriSafeFetch(tauriFetch));
   }
   const opener = { openUrl };
   return createTauriMobileDefaultProductBridge({

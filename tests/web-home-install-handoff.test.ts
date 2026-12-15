@@ -10,6 +10,10 @@ import {
   withInstallHandoffDeepLinks,
   type ParsedInstallHandoffDeepLink,
 } from "../src/install-handoff.ts";
+import {
+  createTauriGlobalFetch,
+  installTauriGlobalFetch,
+} from "../src/tauri-global-fetch.ts";
 import { isRememberableAppScreenUrl } from "../src/url-policy.ts";
 import {
   OFFICIAL_TAKOSUMI_ORIGIN,
@@ -268,6 +272,82 @@ test("createTauriSafeFetch enforces maxRedirections: 0 for redirect error and ma
   // 304 Not Modified is not a redirect and must pass even with redirect: "error".
   const notModified = createTauriSafeFetch(async () => new Response(null, { status: 304 }));
   expect((await notModified("https://app.takosumi.com/", { redirect: "error" })).status).toBe(304);
+});
+
+test("createTauriGlobalFetch bypasses Tauri internal IPC/shell/same-origin URLs without recursion", async () => {
+  const webviewCalls: Array<{ url: string; thisIsGlobal: boolean }> = [];
+  const tauriCalls: Array<{ url: string; maxRedirections?: number }> = [];
+  const originalFetch = (async function (
+    this: unknown,
+    input: RequestInfo | URL,
+  ): Promise<Response> {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    webviewCalls.push({ url, thisIsGlobal: this === globalThis });
+    return new Response("webview", { status: 200 });
+  }) as typeof fetch;
+  const safeTauriFetch = createTauriSafeFetch(async (input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    tauriCalls.push({ url, maxRedirections: init?.maxRedirections });
+    return new Response("tauri", { status: 200 });
+  });
+
+  const wrapped = createTauriGlobalFetch(originalFetch, safeTauriFetch, "http://localhost:1450");
+  const internalInputs: Array<RequestInfo | URL> = [
+    "ipc://localhost/plugin:http%7Cfetch",
+    "http://ipc.localhost/plugin:http%7Cfetch",
+    "https://ipc.localhost/plugin:http%7Cfetch",
+    "tauri://localhost/index.html",
+    "https://tauri.localhost/index.html",
+    "asset://localhost/icon.png",
+    "https://asset.localhost/icon.png",
+    "blob:tauri://localhost/1234",
+    "data:text/plain;base64,aGk=",
+    "/assets/app.js",
+    "http://localhost:1450/api/dev-health",
+    new Request("ipc://localhost/plugin:store%7Cload"),
+    new URL("https://ipc.localhost/plugin:os%7Cplatform"),
+  ];
+  for (const input of internalInputs) {
+    const res = await wrapped(input);
+    expect(await res.text()).toBe("webview");
+  }
+  expect(webviewCalls).toHaveLength(internalInputs.length);
+  expect(webviewCalls.every((entry) => entry.thisIsGlobal)).toBe(true);
+  expect(tauriCalls).toHaveLength(0);
+
+  // External HTTP/HTTPS requests go through createTauriSafeFetch with redirect protection.
+  const external = await wrapped("https://app.takosumi.com/.well-known/openid-configuration", {
+    redirect: "error",
+  });
+  expect(await external.text()).toBe("tauri");
+  expect(tauriCalls).toEqual([
+    { url: "https://app.takosumi.com/.well-known/openid-configuration", maxRedirections: 0 },
+  ]);
+
+  // Relative URLs on custom tauri://localhost origin stay on WebView fetch, while external HTTPS uses tauriFetch.
+  const tauriSchemeFetch = createTauriGlobalFetch(
+    originalFetch,
+    safeTauriFetch,
+    "tauri://localhost",
+  );
+  expect(await (await tauriSchemeFetch("/assets/main.js")).text()).toBe("webview");
+  expect(await (await tauriSchemeFetch("https://app.takosumi.com/api/health")).text()).toBe("tauri");
+
+  // Re-installing never nests wrappers around an already-wrapped globalThis.fetch.
+  const savedFetch = globalThis.fetch;
+  let originalCount = 0;
+  try {
+    globalThis.fetch = (async () => {
+      originalCount += 1;
+      return new Response("base", { status: 200 });
+    }) as unknown as typeof fetch;
+    installTauriGlobalFetch(safeTauriFetch, "tauri://localhost");
+    installTauriGlobalFetch(safeTauriFetch, "tauri://localhost");
+    expect(await (await globalThis.fetch("ipc://localhost/plugin:http%7Cfetch")).text()).toBe("base");
+    expect(originalCount).toBe(1);
+  } finally {
+    globalThis.fetch = savedFetch;
+  }
 });
 
 test("subscribeWebHomeInstallHandoff preserves undismissed handoff across client switch, suppresses dismissed getCurrent even after port normalization, and surfaces repeat live taps", async () => {
