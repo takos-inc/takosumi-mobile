@@ -537,16 +537,18 @@ fn open_on_ui_thread(app: &AppHandle, payload: OpenRequest, directory: PathBuf) 
             .or_insert_with(|| Rc::new(RefCell::new(WebContext::new(Some(context_path.clone())))))
             .clone()
     });
-    let resume = payload
-        .resume
+    let resume = (payload.resume || payload.web_home)
         .then(|| ResumeStore::new(context_path, payload.key.clone()));
+    let home = crate::models::web_home_root_url(&payload.url).unwrap_or_else(|| payload.url.clone());
     create_screen(
         app,
         payload.key,
         payload.profile,
+        home,
         payload.url,
         context,
         resume,
+        payload.resume,
         None,
     )?;
     Ok(())
@@ -557,22 +559,28 @@ fn create_screen(
     key: String,
     profile: String,
     home: String,
+    initial_url: String,
     context: Rc<RefCell<WebContext>>,
     resume: Option<ResumeStore>,
+    restore_saved: bool,
     popup: Option<NewWindowFeatures>,
 ) -> Result<NewWindowResponse> {
     profile_reset::require_idle(&profile)?;
     let is_popup = popup.is_some();
-    let start = resume
-        .as_ref()
-        .and_then(|store| match store.recall() {
-            Ok(url) => url,
-            Err(error) => {
-                eprintln!("Takosumi last page could not be read: {error}");
-                None
-            }
-        })
-        .unwrap_or_else(|| home.clone());
+    let start = if restore_saved {
+        resume
+            .as_ref()
+            .and_then(|store| match store.recall() {
+                Ok(url) => url,
+                Err(error) => {
+                    eprintln!("Takosumi last page could not be read: {error}");
+                    None
+                }
+            })
+            .unwrap_or_else(|| initial_url.clone())
+    } else {
+        initial_url.clone()
+    };
     if SCREENS.with(|screens| screens.borrow().len()) >= MAX_WINDOWS {
         return Err(Error::InvalidRequest(
             "Close a Takosumi window before opening another.",
@@ -636,8 +644,10 @@ fn create_screen(
                     String::new(),
                     popup_profile.clone(),
                     popup_home.clone(),
+                    popup_home.clone(),
                     popup_context.clone(),
                     None,
+                    false,
                     Some(features),
                 ) {
                     Ok(response) => response,

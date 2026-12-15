@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { BOOTSTRAP_STAGES, createBootstrapObserver } from "../src/fixture-bootstrap.ts";
-import { loadWebConnections, webClientSelected } from "../src/web-connections.ts";
+import { loadWebConnections, selectTakosumiEntry } from "../src/web-connections.ts";
 
 describe("private root bootstrap hints", () => {
   test("disabled recording never invokes the clock or existing bus", () => {
@@ -32,7 +32,7 @@ describe("private root bootstrap hints", () => {
       const run = (observed: boolean) => {
         const note = createBootstrapObserver({ enabled: observed, send, now: () => { throw new Error("SECRET"); } });
         note("entry");
-        const selected = webClientSelected("", storage);
+        const selected = selectTakosumiEntry("", storage) === "web";
         note("selection_end");
         const connections = loadWebConnections(storage);
         note("save_element");

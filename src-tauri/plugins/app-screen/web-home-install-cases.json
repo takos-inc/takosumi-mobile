@@ -1,0 +1,201 @@
+{
+  "description": "Shared /install handoff URL validation rules for WebHome opens (resume must be false), aligned with @takosjp/mobile-kit@310285d4. Tested in Rust (models.rs), Swift (AppScreenPolicy.swift), Kotlin (AppScreenLaunch.kt), and TypeScript (tests/web-home-install-handoff.test.ts).",
+  "cases": [
+    {
+      "url": "https://app.takosumi.com/install?source=git%3A%3Ahttps%3A%2F%2Fgithub.com%2Ftakos-inc%2Fyurucommu.git",
+      "valid": true
+    },
+    {
+      "url": "https://app.takosumi.com/install?source=git%3A%3Ahttps%3A%2F%2Fgithub.com%2Ftakos-inc%2Fyurucommu.git%2F%2Fdeploy%2Fcloudflare%3Fref%3Dv1.0.0&name=Yurucommu&product=yurucommu&return_uri=yurucommu%3A%2F%2Fconnect&handoff_nonce=abcdefghijklmnop1234",
+      "valid": true
+    },
+    {
+      "url": "https://app.takosumi.com/install?git=https%3A%2F%2Fgithub.com%2Ftakos-inc%2Fyurucommu.git&ref=v1.0.0&sourcePath=deploy%2Fcloudflare&path=tofu&name=Yurucommu&product=yurucommu&return_uri=yurucommu%3A%2F%2Fconnect&handoff_nonce=abcdefghijklmnop1234",
+      "valid": true
+    },
+    {
+      "url": "https://sumi.example:8443/install?source=git%3A%3Ahttps%3A%2F%2Fgithub.com%2Ftakos-inc%2Fyurumeet.git&product=yurumeet&return_uri=yurume%3A%2F%2Fconnect&handoff_nonce=nonce_1234567890ABCD",
+      "valid": true
+    },
+    {
+      "url": "https://app.takosumi.com/install?source=git%3A%3Ahttps%3A%2F%2Fgithub.com%2Ftakos-inc%2Ftakos.git&product=takos&return_uri=takos%3A%2F%2Fconnect",
+      "valid": true
+    },
+    {
+      "url": "https://app.takosumi.com/install?source=git%3A%3Ahttps%3A%2F%2Fgithub.com%2Ftakos-inc%2Fdemo.git&sourcePath=.&path=.&product=demo&return_uri=https%3A%2F%2Fdemo.example%2Fconnect",
+      "valid": true
+    },
+    {
+      "url": "https://app.takosumi.com/install?source=git%3A%3Ahttps%3A%2F%2Fgithub.com%2Ftakos-inc%2Fdemo.git&product=demo&return_uri=demo%3A%2F%2Fopen_app",
+      "valid": true
+    },
+    {
+      "url": "https://app.takosumi.com/",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install?",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install?source=yurucommu",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install?git=http%3A%2F%2Fgithub.com%2Ftakos-inc%2Fyurucommu.git",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install?git=https%3A%2F%2Fgithub.com%2F",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install?source=git%3A%3Ahttps%3A%2F%2Fgithub.com%2Ftakos-inc%2Fyurucommu.git%2F%2Fdeploy&path=tofu",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install?source=git%3A%3Ahttps%3A%2F%2Fgithub.com%2Ftakos-inc%2Fyurucommu.git%3Fref%3Dv1&ref=v2",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install/?source=git%3A%3Ahttps%3A%2F%2Fgithub.com%2Ftakos-inc%2Fyurucommu.git",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install/extra?source=git%3A%3Ahttps%3A%2F%2Fgithub.com%2Ftakos-inc%2Fyurucommu.git",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/new?source=git%3A%3Ahttps%3A%2F%2Fgithub.com%2Ftakos-inc%2Fyurucommu.git",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install?source=git%3A%3Ahttps%3A%2F%2Fgithub.com%2Ftakos-inc%2Fyurucommu.git#frag",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install?source=git%3A%3Ahttps%3A%2F%2Fgithub.com%2Ftakos-inc%2Fyurucommu.git&extra=1",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install?source=git%3A%3Ahttps%3A%2F%2Fgithub.com%2Ftakos-inc%2Fyurucommu.git&var.secret=x",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install?source=git%3A%3Ahttps%3A%2F%2Fgithub.com%2Ftakos-inc%2Fa.git&source=git%3A%3Ahttps%3A%2F%2Fgithub.com%2Ftakos-inc%2Fb.git",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install?source=git%3A%3Ahttps%3A%2F%2Fgithub.com%2Ftakos-inc%2Fa.git&git=https%3A%2F%2Fexample.com%2Fa.git",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install?name=OnlyName",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install?source=git%3A%3Ahttps%3A%2F%2Fgithub.com%2Ftakos-inc%2Fa.git&product=yurucommu",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install?source=git%3A%3Ahttps%3A%2F%2Fgithub.com%2Ftakos-inc%2Fa.git&return_uri=yurucommu%3A%2F%2Fconnect",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install?source=git%3A%3Ahttps%3A%2F%2Fgithub.com%2Ftakos-inc%2Fa.git&handoff_nonce=abcdefghijklmnop1234",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install?source=git%3A%3Ahttps%3A%2F%2Fgithub.com%2Ftakos-inc%2Fa.git&product=yurucommu&return_uri=yurucommu%3A%2F%2Fconnect&handoff_nonce=short",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install?source=git%3A%3Ahttps%3A%2F%2Fgithub.com%2Ftakos-inc%2Fa.git&product=Yurucommu&return_uri=yurucommu%3A%2F%2Fconnect",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install?source=git%3A%3Ahttps%3A%2F%2Fgithub.com%2Ftakos-inc%2Fa.git&product=yurucommu&return_uri=javascript%3A%2F%2Fx%2F%250Aalert%281%29",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install?source=git%3A%3Ahttps%3A%2F%2Fgithub.com%2Ftakos-inc%2Fa.git&product=yurucommu&return_uri=takosumi%3A%2F%2Fconnect",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install?source=git%3A%3Ahttps%3A%2F%2Fgithub.com%2Ftakos-inc%2Fa.git&product=yurucommu&return_uri=http%3A%2F%2Fyurucommu.example%2Fconnect",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install?source=git%3A%3Ahttps%3A%2F%2Fgithub.com%2Ftakos-inc%2Fa.git&product=yurucommu&return_uri=yurucommu%3A%2F%2Fconnect%3Finjected%3D1",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install?source=git%3A%3Ahttps%3A%2F%2Fgithub.com%2Ftakos-inc%2Fa.git&sourcePath=..%2Fsecret",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install?source=git%3A%3Ahttps%3A%2F%2Fgithub.com%2Ftakos-inc%2Fa.git&path=%2Fetc%2Fpasswd",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install?source=git%3A%3Ahttps%3A%2F%2Fgithub.com%2Ftakos-inc%2Fa.git&sourcePath=.%2Fdeploy",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install?source=git%3A%3Ahttps%3A%2F%2Fgithub.com%2Ftakos-inc%2Fa.git&path=deploy%5Csub",
+      "valid": false
+    },
+    {
+      "url": "http://app.takosumi.com/install?source=git%3A%3Ahttps%3A%2F%2Fgithub.com%2Ftakos-inc%2Fyurucommu.git",
+      "valid": false
+    },
+    {
+      "url": "https://user:pass@app.takosumi.com/install?source=git%3A%3Ahttps%3A%2F%2Fgithub.com%2Ftakos-inc%2Fyurucommu.git",
+      "valid": false
+    },
+    {
+      "url": "https://ipc.localhost/install?source=git%3A%3Ahttps%3A%2F%2Fgithub.com%2Ftakos-inc%2Fyurucommu.git",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install?source=%20git%3A%3Ahttps%3A%2F%2Fgithub.com%2Ftakos-inc%2Fyurucommu.git",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install?source=git%3A%3Ahttps%3A%2F%2Fgithub.com%2Ftakos-inc%2Fa%0Ab.git",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install?source=git%3A%3Ahttps%3A%2F%2Fgithub.com%2Ftakos-inc%2Fa.git&path=%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%2F%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%2F%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%2F%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%2F%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%2F%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%2F%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install?source=git%3A%3Ahttps%3A%2F%2Fgithub.com%2Ftakos-inc%2Fa.git&product=demo&return_uri=demo%3A%2F%2Fconnect%3F",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install?source=git%3A%3Ahttps%3A%2F%2Fgithub.com%2Ftakos-inc%2Fa.git&product=demo&return_uri=demo%3A%2F%2Fconnect%23",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install?git=https%3A%2F%2Fexample.org%2Fapp.git%3F",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install?source=git%3A%3Ahttps%3A%2F%2Fexample.org%2Fapp.git%3F%3Fref%3Dv1",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install?source=git%3A%3Ahttps%3A%2F%2Fexample.org%2Fapp.git%3Fref%3D%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82",
+      "valid": false
+    },
+    {
+      "url": "https://app.takosumi.com/install?source=git%3A%3Ahttps%3A%2F%2Fexample.org%2Fapp.git%2F%2F%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82%E3%81%82",
+      "valid": false
+    }
+  ]
+}

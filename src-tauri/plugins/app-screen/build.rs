@@ -1,6 +1,7 @@
 const COMMANDS: &[&str] = &[
     "capabilities",
     "clear_profile",
+    "retire_app_home_profile",
     "recover_profile",
     "pending_permissions",
     "resolve_permission",
@@ -9,6 +10,7 @@ const COMMANDS: &[&str] = &[
     "open_client",
     "open_browser_view",
     "open_web",
+    "show_shell",
     "take_pending_action",
     // `addPluginListener` for the bar's `actionPending` event.
     "register_listener",

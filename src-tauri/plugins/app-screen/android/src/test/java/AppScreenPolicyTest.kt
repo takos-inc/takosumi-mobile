@@ -1,5 +1,6 @@
 package com.takosumi.appscreen
 
+import android.content.Intent
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -31,6 +32,31 @@ class AppScreenPolicyTest {
             val item = cases.getJSONObject(index)
             assertEquals(item.toString(), item.getBoolean("valid"),
                 AppScreenProfiles.canClear(item.getString("profile"), item.getString("key")))
+        }
+    }
+
+    @Test
+    fun webHomeInstallHandoffMatchesSharedTableAndPersistsSiteRoot() {
+        val cases = JSONObject(listOf(File("../web-home-install-cases.json"), File("web-home-install-cases.json"))
+            .first { it.isFile }.readText()).getJSONArray("cases")
+        val profile = "11111111-1111-4111-8111-111111111111"
+        for (index in 0 until cases.length()) {
+            val item = cases.getJSONObject(index)
+            val url = item.getString("url")
+            val valid = item.getBoolean("valid")
+            assertEquals(url, valid, ScreenRequest.isWebHomeInstallUrl(url))
+            if (valid) {
+                val origin = AppScreenRules.originOf(url)!!
+                val key = ScreenRequest.webHomeKey(url, profile)
+                assertEquals("web-home:$profile:$origin", key)
+                val open = ScreenRequest(key, url, "Takosumi", webHome = true, profile = profile, resume = false)
+                assertTrue(url, open.hasConsistentProfile())
+                assertEquals("$origin/", open.webHomeRootUrl())
+                assertEquals("$origin/", open.persisted().url)
+                assertEquals("$origin/", open.toJson().getString("url"))
+                val resumed = open.copy(resume = true)
+                assertEquals(false, resumed.hasConsistentProfile())
+            }
         }
     }
 
@@ -138,6 +164,75 @@ class AppScreenPolicyTest {
             putExtra(AppScreenLaunch.EXTRA_KEY, "web-home:22222222-2222-4222-8222-222222222222:https://sumi.example")
         }
         assertEquals(null, AppScreenLaunch.parse(context, conflictingIdentity))
+    }
+
+    @Test
+    fun isolatedAppHomeNeedsOneProcessPermitAndRetiresItsExactScope() {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val profile = "99999999-9999-4999-8999-999999999999"
+        val scope = "b".repeat(64)
+        val key = "app-home:$profile:${"a".repeat(64)}"
+        val app = ScreenRequest(key, "https://app.example/", "App", profile = profile, scope = scope)
+        val intent = AppScreenLaunch.documentIntent(context, app)
+        assertTrue(app.hasConsistentProfile())
+        assertEquals(null, AppScreenLaunch.parse(context, intent))
+        assertEquals(null, ScreenRequest.checkedProfile(profile, false, key, "B".repeat(64)))
+        assertEquals(false, app.copy(profile = "shared").hasConsistentProfile())
+
+        assertTrue(AppScreenLaunch.allowInProcessLaunch(app))
+        assertEquals(app, AppScreenLaunch.parse(context, intent))
+        assertEquals(null, AppScreenLaunch.parse(context, intent)) // permit is single use
+        AppScreenLaunch.remember(context, app)
+        assertEquals(null, AppScreenLaunch.parse(context, Intent(intent).apply {
+            removeExtra(AppScreenLaunch.EXTRA_URL)
+        })) // no persisted isolated launch
+
+        assertEquals(false, AppScreenLaunch.retireIsolatedAppProfile(profile, "c".repeat(64)))
+        assertEquals(true, AppScreenLaunch.retireIsolatedAppProfile(profile, scope))
+        assertEquals(true, AppScreenLaunch.retireIsolatedAppProfile(profile, scope))
+        assertEquals(false, AppScreenLaunch.allowInProcessLaunch(app))
+        assertEquals(null, AppScreenLaunch.parse(context, intent))
+    }
+
+    @Test
+    fun scopeWideRetirementFencesEveryIsolatedAppProfileForThatScopeAfterClientSwitch() {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val scope = "d".repeat(64)
+        val otherScope = "e".repeat(64)
+        val profileA = "aaaa1111-1111-4111-8111-111111111111"
+        val profileB = "bbbb2222-2222-4222-8222-222222222222"
+        val otherProfile = "cccc3333-3333-4333-8333-333333333333"
+        val appA = ScreenRequest("app-home:$profileA:${"1".repeat(64)}", "https://app.example/", "AppA", profile = profileA, scope = scope)
+        val appB = ScreenRequest("app-home:$profileB:${"2".repeat(64)}", "https://app.example/", "AppB", profile = profileB, scope = scope)
+        val otherApp = ScreenRequest("app-home:$otherProfile:${"3".repeat(64)}", "https://app.example/", "Other", profile = otherProfile, scope = otherScope)
+        assertTrue(AppScreenLaunch.allowInProcessLaunch(appA))
+        assertTrue(AppScreenLaunch.allowInProcessLaunch(appB))
+        assertTrue(AppScreenLaunch.allowInProcessLaunch(otherApp))
+        // After switching clients, the shell retires by scope alone (profile == null).
+        assertEquals(true, AppScreenLaunch.retireIsolatedAppProfile(null, scope))
+        assertEquals(true, AppScreenLaunch.isRetiredIsolatedAppProfile(profileA))
+        assertEquals(true, AppScreenLaunch.isRetiredIsolatedAppProfile(profileB))
+        assertEquals(false, AppScreenLaunch.isRetiredIsolatedAppProfile(otherProfile))
+        assertEquals(null, AppScreenLaunch.parse(context, AppScreenLaunch.documentIntent(context, appA)))
+        assertEquals(null, AppScreenLaunch.parse(context, AppScreenLaunch.documentIntent(context, appB)))
+        assertEquals(otherApp, AppScreenLaunch.parse(context, AppScreenLaunch.documentIntent(context, otherApp)))
+        assertEquals(false, AppScreenLaunch.retireIsolatedAppProfile(null, "not-a-scope"))
+
+        // Retiring a single failed launch profile must NOT disturb an older surviving profile for the same scope.
+        val scope2 = "f".repeat(64)
+        val preReload = "dddd4444-4444-4444-8444-444444444444"
+        val failedRetry = "eeee5555-5555-4555-8555-555555555555"
+        val appOld = ScreenRequest("app-home:$preReload:${"4".repeat(64)}", "https://app.example/", "Old", profile = preReload, scope = scope2)
+        val appNew = ScreenRequest("app-home:$failedRetry:${"5".repeat(64)}", "https://app.example/", "New", profile = failedRetry, scope = scope2)
+        assertTrue(AppScreenLaunch.allowInProcessLaunch(appOld))
+        assertTrue(AppScreenLaunch.allowInProcessLaunch(appNew))
+        assertEquals(true, AppScreenLaunch.retireIsolatedAppProfile(failedRetry, scope2))
+        assertEquals(false, AppScreenLaunch.isRetiredIsolatedAppProfile(preReload))
+        assertEquals(true, AppScreenLaunch.isRetiredIsolatedAppProfile(failedRetry))
+        // Explicit scope-wide retirement (profile == null) retires the remaining surviving profile too.
+        assertEquals(true, AppScreenLaunch.retireIsolatedAppProfile(null, scope2))
+        assertEquals(true, AppScreenLaunch.isRetiredIsolatedAppProfile(preReload))
+        assertEquals(false, AppScreenLaunch.isRetiredIsolatedAppProfile(otherProfile))
     }
 
     @Test

@@ -92,6 +92,10 @@ private final class PushCenterDelegate: NSObject, UNUserNotificationCenterDelega
     ) {
         if notification.request.trigger is UNPushNotificationTrigger {
             PushPlugin.instance?.received(notification.request.content.userInfo)
+            // Remote Takosumi pushes must present foreground banners directly;
+            // forwarding to tauri-plugin-notification suppresses remote banners.
+            completionHandler([.banner, .list, .sound])
+            return
         }
         if let forwarded = forwarded,
            forwarded.responds(to: #selector(UNUserNotificationCenterDelegate.userNotificationCenter(_:willPresent:withCompletionHandler:))) {
@@ -336,15 +340,18 @@ private func tokenPayload(_ token: String, _ environment: String) -> JSObject {
 }
 
 /// The APNs environment this build's tokens belong to, as the relay names it
-/// (`development` is the sandbox): Info.plist `TakosumiApnsEnvironment` when
-/// the build configuration sets it; else the `aps-environment` entitlement in
-/// the embedded provisioning profile (development and ad-hoc builds); else
-/// production, since App Store and TestFlight builds carry no profile and
-/// always get production tokens. (The SecTask entitlement API is macOS-only.)
+/// (`development` is the sandbox): Info.plist `TakosApnsEnvironment` (or legacy
+/// `TakosumiApnsEnvironment`) when the build configuration sets it; else the
+/// `aps-environment` entitlement in the embedded provisioning profile
+/// (development and ad-hoc builds); else production, since App Store and
+/// TestFlight builds strip `embedded.mobileprovision` (TN3125) and always get
+/// production tokens. (The SecTask entitlement API is macOS-only.)
 private func apnsEnvironment() -> String {
-    if let configured = Bundle.main.object(forInfoDictionaryKey: "TakosumiApnsEnvironment") as? String,
-       configured == "development" || configured == "production" {
-        return configured
+    for key in ["TakosApnsEnvironment", "TakosumiApnsEnvironment"] {
+        if let configured = Bundle.main.object(forInfoDictionaryKey: key) as? String,
+           configured == "development" || configured == "production" {
+            return configured
+        }
     }
     return provisionedApnsEnvironment() ?? "production"
 }

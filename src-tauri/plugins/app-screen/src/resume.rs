@@ -49,20 +49,42 @@ const CREDENTIAL_NAMES: &[&str] = &[
     "ticket",
 ];
 
-pub(crate) fn rememberable(raw: &str) -> bool {
+fn is_install_handoff_route(path: &str, query: &str) -> bool {
+    if path == "/install" || path == "/install/" {
+        return true;
+    }
+    let is_new_path = path == "/new" || path == "/new/";
+    query
+        .split('&')
+        .filter(|pair| !pair.is_empty())
+        .any(|pair| {
+            let (raw_name, _) = pair.split_once('=').unwrap_or((pair, ""));
+            let Some(name) = decode(raw_name) else {
+                return false;
+            };
+            let lower = name.to_ascii_lowercase();
+            lower == "handoff_nonce"
+                || lower == "return_uri"
+                || (is_new_path && (lower == "source" || lower == "git"))
+        })
+}
+
+fn is_rememberable_base(raw: &str) -> Option<(String, &str)> {
     if raw.len() > MAX_URL_BYTES
         || raw
             .chars()
             .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '#' | '\\'))
         || !crate::models::is_launchable_url(raw)
     {
-        return false;
+        return None;
     }
-    if tauri::Url::parse(raw).is_ok_and(|url| AUTH_PATHS.contains(&url.path())) {
-        return false;
+    let url = tauri::Url::parse(raw).ok()?;
+    let path = url.path().to_owned();
+    if AUTH_PATHS.contains(&path.as_str()) {
+        return None;
     }
     let query = raw.split_once('?').map_or("", |(_, query)| query);
-    query
+    let safe_query = query
         .split('&')
         .filter(|pair| !pair.is_empty())
         .all(|pair| {
@@ -76,7 +98,17 @@ pub(crate) fn rememberable(raw: &str) -> bool {
                 .filter(char::is_ascii_alphanumeric)
                 .collect();
             value.trim().is_empty() || !CREDENTIAL_NAMES.contains(&name.as_str())
-        })
+        });
+    safe_query.then_some((path, query))
+}
+
+#[cfg(feature = "desktop")]
+fn is_legacy_one_shot_install_url(raw: &str) -> bool {
+    is_rememberable_base(raw).is_some_and(|(path, query)| is_install_handoff_route(&path, query))
+}
+
+pub(crate) fn rememberable(raw: &str) -> bool {
+    is_rememberable_base(raw).is_some_and(|(path, query)| !is_install_handoff_route(&path, query))
 }
 
 fn decode(part: &str) -> Option<String> {
@@ -101,7 +133,7 @@ fn decode(part: &str) -> Option<String> {
 
 #[cfg(feature = "desktop")]
 mod store {
-    use super::rememberable;
+    use super::{is_legacy_one_shot_install_url, rememberable};
     use serde::{Deserialize, Serialize};
     use std::{
         fs::{File, OpenOptions},
@@ -175,7 +207,9 @@ mod store {
             if document.version != 1
                 || document.pages.len() > MAX_PAGES
                 || document.pages.iter().any(|page| {
-                    page.key.is_empty() || page.key.len() > 512 || !rememberable(&page.url)
+                    page.key.is_empty()
+                        || page.key.len() > 512
+                        || (!rememberable(&page.url) && !is_legacy_one_shot_install_url(&page.url))
                 })
             {
                 return Err(io::Error::new(
@@ -183,7 +217,11 @@ mod store {
                     "Invalid last-page preference",
                 ));
             }
-            Ok(document.pages)
+            Ok(document
+                .pages
+                .into_iter()
+                .filter(|page| rememberable(&page.url))
+                .collect())
         }
 
         pub(crate) fn recall(&self) -> io::Result<Option<String>> {
@@ -344,6 +382,25 @@ mod store {
                 assert!(store.record("https://office.example/document/1").is_err());
                 assert_eq!(std::fs::read_to_string(&store.path).unwrap(), bytes);
             }
+        }
+
+        #[test]
+        fn legacy_install_handoff_records_are_skipped_without_locking_future_saves() {
+            let directory = Directory::new();
+            let store = ResumeStore::new(
+                directory.0.clone(),
+                "web-home:work:https://sumi.example".into(),
+            );
+            let legacy = r#"{"version":1,"pages":[{"key":"web-home:work:https://sumi.example","url":"https://sumi.example/install?source=yurucommu"}]}"#;
+            std::fs::write(&store.path, legacy).unwrap();
+            assert_eq!(store.recall().unwrap(), None);
+            store
+                .record("https://sumi.example/apps/yurucommu")
+                .unwrap();
+            assert_eq!(
+                store.recall().unwrap().as_deref(),
+                Some("https://sumi.example/apps/yurucommu")
+            );
         }
     }
 }

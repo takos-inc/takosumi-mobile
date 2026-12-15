@@ -1,5 +1,11 @@
+import type { TakosumiInstallHandoff } from "@takosjp/mobile-kit";
 import type { AppScreenInvoke } from "./app-screen-native.ts";
-import { connectionKey, webHomeRequest, type WebConnection } from "./web-connections.ts";
+import {
+  connectionKey,
+  webHomeInstallRequest,
+  webHomeRequest,
+  type WebConnection,
+} from "./web-connections.ts";
 
 export class BrowserRecoveryRequired extends Error {
   constructor(
@@ -27,8 +33,14 @@ function nativeFailure(connection: WebConnection, cause: unknown): Error {
   return cause instanceof Error ? cause : new Error(typeof cause === "string" ? cause : "接続先を開けませんでした。");
 }
 
-export async function openWebConnection(connection: WebConnection, invoke: AppScreenInvoke): Promise<void> {
-  const payload = webHomeRequest(connection);
+export async function openWebConnection(
+  connection: WebConnection,
+  invoke: AppScreenInvoke,
+  installHandoff?: TakosumiInstallHandoff,
+): Promise<void> {
+  const payload = installHandoff
+    ? webHomeInstallRequest(connection, installHandoff)
+    : webHomeRequest(connection);
   try {
     await invoke("plugin:app-screen|open", { payload });
   } catch (cause) {

@@ -1,8 +1,18 @@
 import { isTauri, invoke } from "@tauri-apps/api/core";
+import { getCurrent, onOpenUrl } from "@tauri-apps/plugin-deep-link";
 import { platform } from "@tauri-apps/plugin-os";
 import { render } from "solid-js/web";
 import { createSignal } from "solid-js";
-import { webClientSelected } from "./web-connections.ts";
+import {
+  ANDROID_APP_HOME_HREF,
+  selectTakosumiEntry,
+  webHomeInstallRequest,
+} from "./web-connections.ts";
+import {
+  markInstallHandoffHandled,
+  subscribeWebHomeInstallHandoff,
+  type ParsedInstallHandoffDeepLink,
+} from "./install-handoff.ts";
 import { WebHome } from "./web-home.tsx";
 import { clearWebProfileData } from "./web-profile-data.ts";
 import { createWebPermissionPrompts, type WebPermissionPrompts } from "./web-permissions.ts";
@@ -32,7 +42,11 @@ try {
   observeBootstrap("storage_unavailable");
 }
 observeBootstrap("selection_begin");
-const web = webClientSelected(location.search, storage);
+const tauri = isTauri();
+let os: string | undefined;
+try { if (tauri) os = platform(); } catch { /* Keep Web entry usable. */ }
+const entry = selectTakosumiEntry(location.search, storage, os === "android");
+const web = entry === "web";
 observeBootstrap("selection_end");
 const legacyNavigation = document.getElementById("legacy-navigation");
 if (legacyNavigation) legacyNavigation.hidden = web;
@@ -42,13 +56,19 @@ if (!web) {
     event.preventDefault();
     location.replace("?web-client=1");
   });
-  void import("./main.tsx");
+  const appHome = entry === "app-home";
+  if (appHome) {
+    const back = legacyNavigation?.querySelector("a");
+    if (back) back.textContent = "Webホームに戻る";
+  }
+  void import("./main.tsx").then(({ mountTakosumiMobile }) => mountTakosumiMobile(appHome));
 } else {
-  let allowLegacyMobile = false;
   const [canClearData, setCanClearData] = createSignal(false);
   const [canRecover, setCanRecover] = createSignal(false);
   const [permissionPrompts, setPermissionPrompts] = createSignal<WebPermissionPrompts>();
-  if (isTauri()) {
+  const [pendingInstallHandoff, setPendingInstallHandoff] =
+    createSignal<ParsedInstallHandoffDeepLink>();
+  if (tauri) {
     void invoke<unknown>("plugin:app-screen|capabilities").then((value) => {
       setCanClearData(typeof value === "object" && value !== null &&
         (value as Record<string, unknown>).clearProfile === true);
@@ -59,24 +79,47 @@ if (!web) {
         setPermissionPrompts(createWebPermissionPrompts(invoke));
       }
     }).catch(() => { /* Unsupported engines must not advertise data deletion. */ });
-    try {
-      const os = platform();
-      allowLegacyMobile = os === "android" || os === "ios";
-    } catch { /* An unavailable OS hint must not prevent opening Web home. */ }
+    const foregroundShellForValidHandoff = (result: ParsedInstallHandoffDeepLink) => {
+      if (result.ok && (os === "ios" || os === "android")) {
+        void invoke("plugin:app-screen|show_shell").catch(() => undefined);
+      }
+    };
+    void subscribeWebHomeInstallHandoff(
+      { getCurrent, onOpenUrl },
+      (result, meta) => {
+        setPendingInstallHandoff(result);
+        if (!meta.fromCurrent) foregroundShellForValidHandoff(result);
+      },
+      {
+        isPending: () => pendingInstallHandoff() !== undefined,
+        onRepeatLiveHandoff: foregroundShellForValidHandoff,
+      },
+    );
   }
-  render(() => <WebHome storage={storage} allowLegacyMobile={allowLegacyMobile} observeBootstrap={observeBootstrap}
+  render(() => <WebHome storage={storage} allowLegacyMobile={os === "android" || os === "ios"}
+    appHomeHref={os === "android" ? ANDROID_APP_HOME_HREF : undefined} observeBootstrap={observeBootstrap}
     clearData={canClearData() ? (connection) => clearWebProfileData(connection, invoke) : undefined}
     recover={canRecover() ? (connection, ticket) => recoverWebProfile(connection, ticket, invoke) : undefined}
     permissionPrompts={permissionPrompts()}
-    open={async (connection) => {
+    installHandoff={pendingInstallHandoff()}
+    dismissInstallHandoff={(expected) => {
+      const current = pendingInstallHandoff();
+      if (expected && current !== expected) return;
+      if (current?.rawUrl) markInstallHandoffHandled(current.rawUrl);
+      setPendingInstallHandoff(undefined);
+    }}
+    open={async (connection, installHandoff) => {
     if (isTauri()) {
-      await openWebConnection(connection, invoke);
+      await openWebConnection(connection, invoke, installHandoff);
     } else {
       // Browser preview uses an ordinary Web page, with no native capabilities.
       if (connection.profile !== "shared") {
         throw new Error("このブラウザでは、分離されたログイン領域を開けません。端末のTakosumi Appで開いてください。");
       }
-      location.assign(`${connection.origin}/`);
+      const targetUrl = installHandoff
+        ? webHomeInstallRequest(connection, installHandoff).url
+        : `${connection.origin}/`;
+      location.assign(targetUrl);
     }
   }} />, document.getElementById("root")!);
   observeBootstrap("render_returned");

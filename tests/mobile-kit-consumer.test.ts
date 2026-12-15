@@ -6,6 +6,7 @@ import ts from "typescript";
 import {
   createMobileClientController,
   createTauriMobileDefaultProductBridge,
+  createTauriSafeFetch,
   loadMobileAccounts,
   mobileAccountSessionStorageKey,
   saveMobileAccountSession,
@@ -15,6 +16,7 @@ import {
 } from "@takosjp/mobile-kit";
 import { productAdapter } from "../src/product.ts";
 import { createPushManager, RELAY_DEVICE_STORAGE_KEY } from "../src/push-manager.ts";
+import { installTauriGlobalFetch } from "../src/tauri-global-fetch.ts";
 import { withAccountRemovalHook } from "../src/push-account-hook.ts";
 import { createFakeInstance, createFakeNative, createPushWorld, memorySecureStore, memoryStore, RELAY_ORIGIN } from "./support/push-world.ts";
 
@@ -138,6 +140,7 @@ test("the product bridge and same controller recover rejected initialization onl
     const vaultStore = { get: async () => null, insert: noCall, remove: noCall };
     const ports = {
       isUnsupportedTauriDesktop: () => false, detectTauriRuntime: () => true,
+      createTauriSafeFetch, installTauriGlobalFetch,
       tauriFetch: async () => { throw new Error("unexpected fixture network"); }, openUrl: noCall,
       createTauriMobileDefaultProductBridge: (options: Parameters<typeof createTauriMobileDefaultProductBridge>[0]) =>
         createTauriMobileDefaultProductBridge({ ...options, isTauriRuntime: () => true }),
@@ -149,10 +152,10 @@ test("the product bridge and same controller recover rejected initialization onl
       Stronghold: { load: async () => { vaultLoads++; if (!allow && failedPort === "stronghold") throw failure;
         return { loadClient: async () => ({ getStore: () => vaultStore }), createClient: async () => ({ getStore: () => vaultStore }), save: noCall }; } },
       platform: () => "android", isPermissionGranted: async () => false, requestPermission: async () => "denied", sendNotification: () => {},
-      scan: noCall, Format: { QRCode: "QR_CODE" }, checkPermissions: noCall, requestPermissions: noCall, authenticate: noCall, writeText: noCall,
+      scan: noCall, Format: { QRCode: "QR_CODE" }, checkPermissions: noCall, requestPermissions: noCall, authenticate: noCall, checkStatus: async () => ({ isAvailable: true }), writeText: noCall,
     };
     const keys = Object.keys(ports);
-    const bridgeFactory = new Function("ports", `const { ${keys.join(", ")} } = ports; ${compile(section(nativeSource, "export function createProductNativeBridge()" )).replace("export function", "function")}; return createProductNativeBridge;`)(ports) as () => NativeBridge;
+    const bridgeFactory = new Function("ports", `const { ${keys.join(", ")} } = ports; ${compile(section(nativeSource, "export function createProductNativeBridge(")).replace("export function", "function")}; return createProductNativeBridge;`)(ports) as () => NativeBridge;
     console.error = (...args: unknown[]) => { traces.push(args); };
     const bridge = bridgeFactory();
     const options = shellOptions(bridge, {} as ReturnType<typeof createPushManager>);
@@ -174,5 +177,45 @@ test("the product bridge and same controller recover rejected initialization onl
       expect(maxLive).toBe(1);
       expect(live).toBe(1);
     } finally { retry.dispose(); controller.stop(); globalThis.fetch = oldFetch; console.error = oldError; }
+  }
+});
+
+test("device-credential unlock works on passcode-only devices while still blocking passcodeNotSet", async () => {
+  const nativeSource = readFileSync(resolve(appRoot, "src/native.ts"), "utf8");
+  const oldFetch = globalThis.fetch;
+  try {
+    for (const scenario of [
+      { status: { isAvailable: false, errorCode: "biometryNotEnrolled" }, expectedAvailable: true },
+      { status: { isAvailable: false, errorCode: "biometryNotAvailable" }, expectedAvailable: true },
+      { status: { isAvailable: false, errorCode: "biometryLockout" }, expectedAvailable: true },
+      { status: { isAvailable: false, errorCode: "passcodeNotSet" }, expectedAvailable: false },
+      { status: { isAvailable: false, errorCode: "invalidContext" }, expectedAvailable: false },
+      { status: { isAvailable: false, errorCode: "notInteractive" }, expectedAvailable: false },
+      { status: { isAvailable: false }, expectedAvailable: false },
+      { status: { isAvailable: true }, expectedAvailable: true },
+    ]) {
+      const noCall = async () => {};
+      const ports = {
+        isUnsupportedTauriDesktop: () => false, detectTauriRuntime: () => true,
+        createTauriSafeFetch, installTauriGlobalFetch,
+        tauriFetch: async () => { throw new Error("unexpected network"); }, openUrl: noCall,
+        createTauriMobileDefaultProductBridge: (options: Parameters<typeof createTauriMobileDefaultProductBridge>[0]) =>
+          createTauriMobileDefaultProductBridge({ ...options, isTauriRuntime: () => true }),
+        productAdapter, invoke: async () => "fixture-password",
+        appDataDir: async () => "/fixture", join: async (...parts: string[]) => parts.join("/"), getCurrent: async () => [],
+        onOpenUrl: async () => () => {},
+        load: async () => ({ get: async () => undefined, set: noCall, delete: noCall, save: noCall }),
+        Stronghold: { load: async () => ({ loadClient: noCall, createClient: noCall, save: noCall }) },
+        platform: () => "ios", isPermissionGranted: async () => false, requestPermission: async () => "denied", sendNotification: () => {},
+        scan: noCall, Format: { QRCode: "QR_CODE" }, checkPermissions: noCall, requestPermissions: noCall,
+        authenticate: noCall, checkStatus: async () => scenario.status, writeText: noCall,
+      };
+      const keys = Object.keys(ports);
+      const bridgeFactory = new Function("ports", `const { ${keys.join(", ")} } = ports; ${compile(section(nativeSource, "export function createProductNativeBridge(")).replace("export function", "function")}; return createProductNativeBridge;`)(ports) as () => NativeBridge;
+      const bridge = bridgeFactory();
+      expect(await bridge.checkBiometricAvailable!()).toBe(scenario.expectedAvailable);
+    }
+  } finally {
+    globalThis.fetch = oldFetch;
   }
 });

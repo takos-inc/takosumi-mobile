@@ -8,6 +8,7 @@ import ssl
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import Mock, patch
@@ -92,7 +93,7 @@ class HarnessTests(unittest.TestCase):
                     patch.object(fixture_runner.time, "time", side_effect=AssertionError("No new clock")), \
                     patch.object(fixture_runner.time, "monotonic", side_effect=AssertionError("No new clock")), \
                     patch.object(fixture_runner.time, "sleep", side_effect=AssertionError("No new wait")):
-                for stage in ("boot-retry-returned", "trust-returned", "before-test-returned"):
+                for stage in ("boot-retry-returned", "trust-returned", "before-test"):
                     fixture_runner.preserve_stage_checkpoint(out, result, stage, "replacement-id", "replacement-name", device)
                     value = json.loads(receipt.read_text())
                     self.assertEqual({key: item for key, item in value.items() if key != "diagnosticCheckpoint"}, result)
@@ -1116,6 +1117,67 @@ class HarnessTests(unittest.TestCase):
                 require_interrupted_transfers(server.events)
             finally:
                 server.stop()
+
+    def test_list_runtimes_retries_once_on_timeout_then_fails_closed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory) / "runtimes-retry"
+            out.mkdir()
+            calls = []
+            def fake_command(argv, path, **kwargs):
+                calls.append((argv, path.name, kwargs))
+                if len(calls) == 1:
+                    raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+                return '{"runtimes": [{"identifier": "com.apple.CoreSimulator.SimRuntime.iOS-26-5"}]}'
+            with patch.object(fixture_runner, "command", side_effect=fake_command), patch.object(fixture_runner.time, "sleep"):
+                data = fixture_runner.list_runtimes_with_one_timeout_retry(out)
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(calls[0][0], ["xcrun", "simctl", "list", "runtimes", "--json"])
+            self.assertEqual((calls[0][1], calls[1][1]), ("inventory.log", "inventory-retry.log"))
+            self.assertEqual(calls[0][2]["timeout"], 120)
+            self.assertTrue((out / "inventory-stalled.txt").is_file())
+            self.assertEqual(data["runtimes"][0]["identifier"], "com.apple.CoreSimulator.SimRuntime.iOS-26-5")
+
+            out2 = Path(directory) / "runtimes-fail"
+            out2.mkdir()
+            with patch.object(fixture_runner, "command", side_effect=subprocess.TimeoutExpired(["xcrun"], 120)), patch.object(fixture_runner.time, "sleep"):
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    fixture_runner.list_runtimes_with_one_timeout_retry(out2)
+
+    def test_bounded_test_timeout_reserves_cleanup_budget(self):
+        with patch.object(fixture_runner.time, "monotonic", return_value=100.0):
+            self.assertEqual(fixture_runner.bounded_test_timeout(1200, 1920.0), 1200)
+        with patch.object(fixture_runner.time, "monotonic", return_value=1500.0):
+            self.assertEqual(fixture_runner.bounded_test_timeout(1200, 1920.0), 420.0)
+        with patch.object(fixture_runner.time, "monotonic", return_value=1870.0):
+            with self.assertRaises(RuntimeError):
+                fixture_runner.bounded_test_timeout(1200, 1920.0)
+
+    def test_fixture_server_stop_is_bounded_when_never_started_or_stalled(self):
+        with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR", "/root/dev/tmp")) as raw:
+            _ca, cert, key = certificate(Path(raw))
+            unstarted = FixtureServer(cert, key)
+            unstarted.stop(timeout=0.2)
+
+            stalled = FixtureServer(cert, key)
+            stalled.start()
+            release = threading.Event()
+            closed = []
+            original_shutdown = stalled.shutdown
+            original_close = stalled.server_close
+            try:
+                with patch.object(stalled, "shutdown", side_effect=lambda: release.wait(5)), \
+                     patch.object(stalled, "server_close", side_effect=lambda: (closed.append(True), original_close())):
+                    started = time.monotonic()
+                    with self.assertRaises(RuntimeError):
+                        stalled.stop(timeout=0.1)
+                    elapsed = time.monotonic() - started
+                self.assertEqual(closed, [True])
+                self.assertLess(elapsed, 2.0)
+            finally:
+                release.set()
+                original_shutdown()
+                original_close()
+                stalled.thread.join(timeout=5)
 
 
 if __name__ == "__main__":

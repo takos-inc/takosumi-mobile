@@ -36,7 +36,7 @@ import uuid
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "cef-candidate"))
 from windows_smoke import Failure, require, seatbelt_evidence  # noqa: E402
-from windows_browser_observer import Cdp, FRAME_EVENTS, Observer, Page, REAL_SITES, SETTLE_WAIT, WebSocket  # noqa: E402
+from windows_browser_observer import Cdp, FRAME_EVENTS, MARKER_WAIT, Observer, Page, REAL_SITES, SETTLE_WAIT, WebSocket  # noqa: E402
 from macos_shutdown_sample import same_owner, sample_owned, watch_shutdowns  # noqa: E402
 from macos_process_image import PinnedImage  # noqa: E402
 
@@ -116,6 +116,27 @@ class MacObserver(Observer):
         self.sample_shutdowns = sample_shutdowns
         self.proof["shutdownSampling"] = sample_shutdowns
         self.proof["scope"] = f"macOS actual App {phase or 'first'}; anonymous {site}, synthetic markers, no login"
+
+    def marker(self, name):
+        # Heavy macOS real-site renderer churn (Photopea) can delay CEF's UI
+        # thread up to ~60s per open; keep marker waits above the 60s
+        # process_adapter open bound (2x 60s + setup/reset overhead for
+        # two-profile open markers, 75s for single-open reuse/cancel markers)
+        # while preserving strict 30s elsewhere.
+        if self.real and name in (
+            "app-browser-process-open.json",
+            "app-browser-process-restart-open.json",
+            "app-browser-process-reset-open.json",
+        ):
+            wait = 150
+        elif self.real and name in (
+            "app-browser-process.json",
+            "app-browser-process-cancelled.json",
+        ):
+            wait = 75
+        else:
+            wait = MARKER_WAIT
+        return super().marker(name, wait=wait)
 
     def system_quit(self, page):
         identities = {item["pid"]: item for item in self.identities}
@@ -384,9 +405,9 @@ class MacObserver(Observer):
             # A real site's ad storm can starve a renderer read through the
             # whole claimed-position bound (run 43068513364: the never-quieted
             # Personal profile's single send starved all 60 s under ~20
-            # renderer helper spawns). The same oracle is read through
-            # browser-serviced channels: storage, cookies, the live frame's
-            # origin, and no main-frame navigation since each mark.
+            # renderer helper spawns). Separate CDP commands read storage,
+            # cookies, and the live frame's origin. Page and Inspector events
+            # cover navigation and renderer crashes since each mark.
             cancelled = [self.contended_sample(work, mark),
                          self.contended_sample(personal, other)]
             unchanged = ([item["storage"] for item in cancelled] == [item["storage"] for item in expected]

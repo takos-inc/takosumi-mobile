@@ -156,6 +156,16 @@ final class AppScreenPlugin: Plugin {
         }
     }
 
+    /// Bring the Tauri shell back to the front without closing any live screen
+    /// session (used when a warm `/install` Universal Link arrives while a
+    /// full-screen WebHome view is presented).
+    @objc func showShell(_ invoke: Invoke) {
+        DispatchQueue.main.async {
+            AppScreenCoordinator.shared.showShell()
+            invoke.resolve()
+        }
+    }
+
     /// The action an app screen's bar left for the shell, once.
     @objc func takePendingAction(_ invoke: Invoke) {
         // The bar writes the action on the main thread; take it there too.
@@ -189,9 +199,14 @@ final class AppScreenPlugin: Plugin {
         guard AppScreenPolicy.isLaunchable(args.url), let url = URL(string: args.url) else {
             throw requestError("Only https URLs can be opened in an app screen.")
         }
-        if args.webHome == true && (!AppScreenPolicy.isWebHomeURL(args.url) || args.client != nil ||
-            args.key != AppScreenPolicy.webHomeKey(args.url, profile: args.profile)) {
-            throw requestError("A Web home must be an https site root without a native client.")
+        let resume = args.resume ?? false
+        if args.webHome == true {
+            let validURL = AppScreenPolicy.isWebHomeURL(args.url) ||
+                (!resume && AppScreenPolicy.isWebHomeInstallURL(args.url))
+            if !validURL || args.client != nil ||
+                args.key != AppScreenPolicy.webHomeKey(args.url, profile: args.profile) {
+                throw requestError("A Web home must be an https site root or validated /install handoff without a native client.")
+            }
         }
         let accountsOrigins = args.accountsOrigins ?? []
         guard accountsOrigins.count <= 32, accountsOrigins.allSatisfy({ AppScreenPolicy.isHttpsOrigin($0) }) else {

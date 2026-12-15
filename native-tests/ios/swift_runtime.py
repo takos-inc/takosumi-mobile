@@ -1,6 +1,7 @@
 """Inspect the actual Simulator App's Swift load commands; never rewrite binaries."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import plistlib
 import platform
@@ -62,6 +63,13 @@ def image_identity(path, bundle):
             "modified": info.st_mtime_ns}
 
 
+def parse_os_version(raw):
+    if not isinstance(raw, str) or not re.fullmatch(r"[0-9]+(?:\.[0-9]+){0,2}", raw):
+        return None
+    parts = [int(part) for part in raw.split(".")]
+    return tuple(parts + [0] * (3 - len(parts)))
+
+
 def inspect(bundle, owner, command):
     require(not bundle.is_symlink() and bundle.resolve(strict=True).is_relative_to(owner.resolve(strict=True)),
             "Expected App inside its exact SDK build root")
@@ -74,9 +82,33 @@ def inspect(bundle, owner, command):
     main = bundle / executable
     arch = platform.machine()
     require(arch in ("arm64", "x86_64"), "Unsupported Simulator SDK architecture")
-    libraries = sorted((bundle / "Frameworks").glob("*.dylib"))
-    require(bundle / "Frameworks/libswift_Concurrency.dylib" in libraries and len(libraries) <= 32,
-            "Missing original Swift concurrency image or excessive runtime images")
+    frameworks = bundle / "Frameworks"
+    try:
+        frameworks_stat = frameworks.lstat()
+    except FileNotFoundError:
+        frameworks_stat = None
+    if frameworks_stat is None:
+        libraries = []
+    else:
+        require(not stat.S_ISLNK(frameworks_stat.st_mode), "Linked App/runtime content refused")
+        require(stat.S_ISDIR(frameworks_stat.st_mode), "Expected Frameworks directory in App bundle")
+        try:
+            with os.scandir(frameworks) as entries:
+                libraries = sorted(
+                    Path(entry.path) for entry in entries if entry.name.endswith(".dylib")
+                )
+        except OSError as error:
+            raise RuntimeError("Unable to inspect App Frameworks directory") from error
+    min_os = parse_os_version(info.get("MinimumOSVersion"))
+    require(len(libraries) <= 32, "Excessive runtime images")
+    if min_os is not None and min_os >= (15, 0, 0):
+        # iOS 15+ ships Swift Concurrency in the OS dyld shared cache, so Xcode
+        # does not embed a back-deployed libswift_Concurrency.dylib.
+        require(bundle / "Frameworks/libswift_Concurrency.dylib" not in libraries,
+                "Unexpected back-deployed Swift concurrency image on iOS 15+")
+    else:
+        require(bundle / "Frameworks/libswift_Concurrency.dylib" in libraries,
+                "Missing original Swift concurrency image or excessive runtime images")
     images = []
     for path in (main, *libraries):
         before = image_identity(path, bundle)

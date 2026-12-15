@@ -123,7 +123,7 @@ async fn add(view: &impl Shell, label: &str, count: usize) -> Result<()> {
     let label = serde_json::to_string(label).unwrap();
     let origin = serde_json::to_string(&app_origin()?).unwrap();
     eprintln!("add {label}: submitting through home");
-    eval(view,&format!("(()=>{{const url=document.querySelector('#connection-url'),name=document.querySelector('#connection-name');url.value={origin};url.dispatchEvent(new Event('input',{{bubbles:true}}));name.value={label};name.dispatchEvent(new Event('input',{{bubbles:true}}));document.querySelector('form').requestSubmit();return true}})()")).await?;
+    eval(view,&format!("(()=>{{const setup=document.querySelector('#connection-setup'),summary=setup?.querySelector('summary');const expected=document.querySelectorAll('.web-connection').length?'ログイン先を追加':'別のTakosumiでログイン';if(!setup||!summary||summary.textContent.trim()!==expected)throw Error('Expected connection setup disclosure');if(setup.hidden)document.querySelector('#connection-management-toggle')?.click();if(setup.hidden)throw Error('Connection management did not open');if(!setup.open)summary.click();if(!setup.open)throw Error('Connection setup did not open');const url=document.querySelector('#connection-url'),name=document.querySelector('#connection-name');url.value={origin};url.dispatchEvent(new Event('input',{{bubbles:true}}));name.value={label};name.dispatchEvent(new Event('input',{{bubbles:true}}));document.querySelector('form').requestSubmit();return true}})()")).await?;
     eprintln!("add {label}: submit callback after {:?}", started.elapsed());
     let condition = format!("document.querySelectorAll('.web-connection').length==={count} && !document.querySelector('.web-connection:disabled') && !document.querySelector('.web-error')");
     // Report the home's actual open error immediately. The generic readiness
@@ -214,6 +214,13 @@ fn cancel_resume_checkpoint(stage: CancelResumeStage, outcome: Option<bool>) {
     #[cfg(not(target_os = "macos"))]
     let _ = (stage, outcome);
 }
+fn open_ready_bound() -> Duration {
+    #[cfg(target_os = "macos")]
+    if shell::real_site() {
+        return Duration::from_secs(60);
+    }
+    Duration::from_secs(20)
+}
 async fn resume_work(view: &impl Shell, observe_cancel: bool) -> Result<()> {
     if observe_cancel {
         cancel_resume_checkpoint(CancelResumeStage::ResumeEval, None);
@@ -226,7 +233,7 @@ async fn resume_work(view: &impl Shell, observe_cancel: bool) -> Result<()> {
     if observe_cancel {
         cancel_resume_checkpoint(CancelResumeStage::ResumeReady, None);
     }
-    let ready = ready(view,"[...document.querySelectorAll('.web-connection')].some(button=>button.querySelector('strong').textContent==='Work' && button.querySelector('small').textContent.includes('前の画面')) && !document.querySelector('.web-connection:disabled') && !document.querySelector('.web-error')").await;
+    let ready = ready_within(view,"[...document.querySelectorAll('.web-connection')].some(button=>button.querySelector('strong').textContent==='Work' && button.querySelector('small').textContent.includes('前の画面')) && !document.querySelector('.web-connection:disabled') && !document.querySelector('.web-error')", open_ready_bound()).await;
     if observe_cancel {
         cancel_resume_checkpoint(CancelResumeStage::ResumeReady, Some(ready.is_ok()));
     }
@@ -263,7 +270,7 @@ async fn open_saved(view: &impl Shell, app: &AppHandle, name: &str, count: usize
     // The tap sets the home's open lock synchronously. Wait on the UI for the
     // open to finish instead of polling native status, whose mutex an
     // in-flight open holds (that would stall the GTK main loop on Linux).
-    ready(view,"!document.querySelector('.web-connection:disabled') && !document.querySelector('.web-error')").await?;
+    ready_within(view,"!document.querySelector('.web-connection:disabled') && !document.querySelector('.web-error')", open_ready_bound()).await?;
     let status = browser_status(app)?;
     if status.as_array().is_some_and(|items| {
         items.len() == count
@@ -329,6 +336,7 @@ async fn tap_in_row(view: &impl Shell, name: &str, label: &str) -> Result<()> {
     // disables every row button: wait for the unique enabled labeled button
     // before clicking instead of racing the wire-up. A genuinely missing
     // capability still fails at the same bound, now named honestly.
+    eval(view,&format!("(()=>{{document.querySelector('#connection-management-toggle')?.click();const rows=[...document.querySelectorAll('.web-connections > li')].filter(row=>row.querySelector('.web-connection strong')?.textContent==={name});if(rows.length!==1)throw Error('Unique saved row required');const settings=rows[0].querySelector('details.web-settings'),summary=settings?.querySelector('summary');if(!settings||summary?.getAttribute('aria-label')!=={name}+'の設定')throw Error('Expected row settings disclosure');if(!settings.open)summary.click();if(!settings.open)throw Error('Row settings did not open');return true}})()" )).await?;
     ready(view,&format!("(()=>{{const rows=[...document.querySelectorAll('.web-connections > li')].filter(row=>row.querySelector('.web-connection strong')?.textContent==={name});return rows.length===1 && [...rows[0].querySelectorAll('button')].filter(button=>button.textContent.trim()==={label}&&!button.disabled).length===1}})()")).await?;
     eval(view,&format!("(()=>{{const rows=[...document.querySelectorAll('.web-connections > li')].filter(row=>row.querySelector('.web-connection strong')?.textContent==={name});if(rows.length!==1)throw Error('Unique saved row required');const buttons=[...rows[0].querySelectorAll('button')].filter(button=>button.textContent.trim()==={label}&&!button.disabled);if(buttons.length!==1)throw Error('Unique enabled row button required');buttons[0].click();return true}})()")).await?;
     Ok(())

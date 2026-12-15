@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
-/// Legacy app screens keep their existing browsing profile. Web homes can
-/// explicitly select an isolated UUID profile instead.
+/// Legacy app screens keep their existing browsing profile. Web homes and
+/// Android app-home requests can explicitly select an isolated UUID profile.
 pub const SHARED_PROFILE: &str = "shared";
 
 const KEY_MAX_LENGTH: usize = 512;
@@ -139,13 +139,19 @@ pub struct OpenRequest {
 impl OpenRequest {
     /// Re-checks the shell's request before any native view is created.
     pub fn validate(&self) -> crate::Result<()> {
-        if self.profile != SHARED_PROFILE && (!self.web_home || !is_isolated_profile(&self.profile)) {
+        if self.profile != SHARED_PROFILE
+            && (!is_isolated_profile(&self.profile)
+                || (!self.web_home && !self.is_android_isolated_app_home()))
+        {
             return Err(crate::Error::InvalidRequest(
                 "Only Web homes may select an isolated browsing profile.",
             ));
         }
         if self.key.trim().is_empty() || self.key.len() > KEY_MAX_LENGTH {
             return Err(crate::Error::InvalidRequest("App screen key is invalid."));
+        }
+        if !self.web_home && self.profile == SHARED_PROFILE && self.key.starts_with("app-home:") {
+            return Err(crate::Error::InvalidRequest("An app-home screen requires its isolated profile."));
         }
         if self.title.chars().count() > TITLE_MAX_CHARS {
             return Err(crate::Error::InvalidRequest("App screen title is too long."));
@@ -162,8 +168,14 @@ impl OpenRequest {
                 "Only https URLs can be opened in an app screen.",
             ));
         }
-        if self.web_home && (self.client.is_some() || !is_web_home_url(&self.url)) {
-            return Err(crate::Error::InvalidRequest("A Web home must be an https site root without a native client."));
+        if self.web_home
+            && (self.client.is_some()
+                || !(is_web_home_url(&self.url)
+                    || (!self.resume && is_web_home_install_url(&self.url))))
+        {
+            return Err(crate::Error::InvalidRequest(
+                "A Web home must be an https site root or validated /install handoff without a native client.",
+            ));
         }
         if self.web_home {
             let origin = tauri::Url::parse(&self.url).unwrap().origin().ascii_serialization();
@@ -194,6 +206,53 @@ impl OpenRequest {
         }
         Ok(())
     }
+
+    fn is_android_isolated_app_home(&self) -> bool {
+        #[cfg(target_os = "android")]
+        {
+            let prefix = format!("app-home:{}:", self.profile);
+            self.key
+                .strip_prefix(&prefix)
+                .is_some_and(is_lower_hex_digest)
+                && self.scope.as_deref().is_some_and(is_lower_hex_digest)
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            false
+        }
+    }
+}
+
+fn is_lower_hex_digest(raw: &str) -> bool {
+    raw.len() == 64 && raw.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+/// Retire Android app-home browsing identities without deleting their cookies.
+/// When `profile` is omitted, every isolated app-home profile owned by `scope`
+/// in this process is retired (including profiles opened before a WebView reload).
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RetireAppHomeProfileRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
+    pub scope: String,
+}
+
+impl RetireAppHomeProfileRequest {
+    pub fn validate(&self) -> crate::Result<()> {
+        if self.profile.as_deref().is_some_and(|p| !is_isolated_profile(p))
+            || !is_lower_hex_digest(&self.scope)
+        {
+            return Err(crate::Error::InvalidRequest("An isolated app-home profile and scope are required."));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RetireAppHomeProfileResponse {
+    pub retired: bool,
 }
 
 impl BannerClient {
@@ -409,6 +468,326 @@ pub fn is_web_home_url(raw: &str) -> bool {
     })
 }
 
+const INSTALL_HANDOFF_MAX_LENGTH: usize = 4_096;
+const UNSAFE_RETURN_URI_SCHEMES: &[&str] = &[
+    "javascript",
+    "data",
+    "vbscript",
+    "blob",
+    "file",
+    "about",
+    "filesystem",
+    "view-source",
+    "http",
+    "intent",
+    "content",
+    "mailto",
+    "tel",
+    "sms",
+    "facetime",
+    "itms",
+    "itms-apps",
+    "itms-services",
+    "market",
+    "app-settings",
+    "prefs",
+    "shortcuts",
+    "ftp",
+    "ws",
+    "wss",
+    "takosumi",
+    "web+takosumi",
+];
+
+fn has_unsafe_install_bytes(value: &str) -> bool {
+    value.bytes().any(|b| b <= 0x1f || b == 0x7f)
+}
+
+fn is_canonical_repo_dir_path(value: &str) -> bool {
+    if value.is_empty()
+        || value.trim() != value
+        || value.len() > 1_024
+        || value.starts_with('/')
+        || value.starts_with("./")
+        || value.ends_with('/')
+        || value.contains('\\')
+        || value.contains('\0')
+        || (value.len() >= 2 && value.as_bytes()[0].is_ascii_alphabetic() && value.as_bytes()[1] == b':')
+    {
+        return false;
+    }
+    if value == "." {
+        return true;
+    }
+    !value
+        .split('/')
+        .any(|segment| segment.is_empty() || segment == "." || segment == "..")
+}
+
+fn is_valid_handoff_product(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= 64
+        && value.trim() == value
+        && (bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit())
+        && bytes.iter().all(|b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b':' | b'-')
+        })
+}
+
+fn is_valid_handoff_nonce(value: &str) -> bool {
+    (16..=128).contains(&value.len())
+        && value.trim() == value
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+fn is_valid_handoff_return_uri(value: &str) -> bool {
+    if value.is_empty()
+        || value.len() > 2_048
+        || value.trim() != value
+        || has_unsafe_install_bytes(value)
+    {
+        return false;
+    }
+    let Ok(url) = tauri::Url::parse(value) else {
+        return false;
+    };
+    let scheme = url.scheme();
+    if UNSAFE_RETURN_URI_SCHEMES.contains(&scheme) {
+        return false;
+    }
+    if !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return false;
+    }
+    if scheme == "https" {
+        return url.host_str().is_some_and(|h| !h.is_empty());
+    }
+    let Some((prefix_scheme, rest)) = value.split_once("://") else {
+        return false;
+    };
+    if !prefix_scheme.eq_ignore_ascii_case(scheme) || rest.is_empty() {
+        return false;
+    }
+    url.host_str().is_some_and(|h| !h.is_empty()) || !url.path().trim_start_matches('/').is_empty()
+}
+
+fn is_valid_https_git_url(value: &str) -> bool {
+    if value.is_empty()
+        || value.trim() != value
+        || !value.starts_with("https://")
+        || value.len() > 2_048
+        || has_unsafe_install_bytes(value)
+        || value["https://".len()..]
+            .split(['/', '?', '#', '\\'])
+            .next()
+            .is_some_and(|authority| authority.contains('@'))
+    {
+        return false;
+    }
+    let Ok(url) = tauri::Url::parse(value) else {
+        return false;
+    };
+    url.scheme() == "https"
+        && url.host_str().is_some_and(|h| !h.is_empty())
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.query().is_none()
+        && url.fragment().is_none()
+        && url.path() != "/"
+        && url.path().len() > 1
+}
+
+/// Validates a packed OpenTofu/Takosumi `git::https://...[//subdir][?ref=...]` source
+/// and returns `(has_subdir, has_ref)`.
+fn parse_packed_source(value: &str) -> Option<(bool, bool)> {
+    if value.is_empty()
+        || value.trim() != value
+        || value.len() > 2_048
+        || has_unsafe_install_bytes(value)
+    {
+        return None;
+    }
+    let rest = value.strip_prefix("git::")?;
+    if rest.contains('#') {
+        return None;
+    }
+    let (base_and_subdir, has_ref) = if let Some((base, query)) = rest.split_once('?') {
+        let mut pairs = tauri::Url::parse(&format!("https://placeholder.invalid/?{query}"))
+            .ok()?
+            .query_pairs()
+            .map(|(k, v)| (k.into_owned(), v.into_owned()))
+            .collect::<Vec<_>>();
+        if pairs.len() != 1 {
+            return None;
+        }
+        let (key, ref_val) = pairs.pop()?;
+        if key != "ref"
+            || ref_val.is_empty()
+            || ref_val.trim() != ref_val
+            || ref_val.len() > 512
+            || has_unsafe_install_bytes(&ref_val)
+        {
+            return None;
+        }
+        (base, true)
+    } else {
+        (rest, false)
+    };
+    if !base_and_subdir.starts_with("https://") {
+        return None;
+    }
+    let after_scheme = &base_and_subdir["https://".len()..];
+    let (git_part, has_subdir) = if let Some(idx) = after_scheme.find("//") {
+        let split_at = "https://".len() + idx;
+        let subdir = &base_and_subdir[split_at + 2..];
+        if !is_canonical_repo_dir_path(subdir) {
+            return None;
+        }
+        (&base_and_subdir[..split_at], true)
+    } else {
+        (base_and_subdir, false)
+    };
+    if !is_valid_https_git_url(git_part) {
+        return None;
+    }
+    Some((has_subdir, has_ref))
+}
+
+/// Strictly validates a same-origin Takosumi `/install?...` handoff URL against
+/// the 9-parameter app-handoff whitelist. Allowed for WebHome opens only when
+/// `resume == false`.
+pub fn is_web_home_install_url(raw: &str) -> bool {
+    if raw.is_empty()
+        || raw.len() > INSTALL_HANDOFF_MAX_LENGTH
+        || raw.trim() != raw
+        || has_unsafe_install_bytes(raw)
+        || !is_launchable_url(raw)
+    {
+        return false;
+    }
+    let Ok(url) = tauri::Url::parse(raw) else {
+        return false;
+    };
+    if url.path() != "/install" || url.fragment().is_some() {
+        return false;
+    }
+    let Some(query) = url.query() else {
+        return false;
+    };
+    if query.is_empty() {
+        return false;
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut has_source = false;
+    let mut source_has_subdir = false;
+    let mut source_has_ref = false;
+    let mut has_git = false;
+    let mut has_ref = false;
+    let mut has_path = false;
+    let mut has_product = false;
+    let mut has_return_uri = false;
+    let mut has_nonce = false;
+    for (key, value) in url.query_pairs() {
+        let key = key.as_ref();
+        let value = value.as_ref();
+        if !seen.insert(key.to_owned()) {
+            return false;
+        }
+        if value.is_empty()
+            || value.len() > INSTALL_HANDOFF_MAX_LENGTH
+            || value.trim() != value
+            || has_unsafe_install_bytes(value)
+        {
+            return false;
+        }
+        match key {
+            "source" => {
+                let Some((sub, r)) = parse_packed_source(value) else {
+                    return false;
+                };
+                has_source = true;
+                source_has_subdir = sub;
+                source_has_ref = r;
+            }
+            "git" => {
+                if !is_valid_https_git_url(value) {
+                    return false;
+                }
+                has_git = true;
+            }
+            "ref" => {
+                if value.len() > 512 {
+                    return false;
+                }
+                has_ref = true;
+            }
+            "name" => {
+                if value.len() > 96 {
+                    return false;
+                }
+            }
+            "sourcePath" => {
+                if !is_canonical_repo_dir_path(value) {
+                    return false;
+                }
+            }
+            "path" => {
+                if !is_canonical_repo_dir_path(value) {
+                    return false;
+                }
+                has_path = true;
+            }
+            "product" => {
+                if !is_valid_handoff_product(value) {
+                    return false;
+                }
+                has_product = true;
+            }
+            "return_uri" => {
+                if !is_valid_handoff_return_uri(value) {
+                    return false;
+                }
+                has_return_uri = true;
+            }
+            "handoff_nonce" => {
+                if !is_valid_handoff_nonce(value) {
+                    return false;
+                }
+                has_nonce = true;
+            }
+            _ => return false,
+        }
+    }
+    if has_source == has_git {
+        return false;
+    }
+    if (source_has_subdir && has_path) || (source_has_ref && has_ref) {
+        return false;
+    }
+    if has_product != has_return_uri {
+        return false;
+    }
+    if has_nonce && !has_product {
+        return false;
+    }
+    true
+}
+
+pub fn web_home_root_url(raw: &str) -> Option<String> {
+    if !is_web_home_url(raw) && !is_web_home_install_url(raw) {
+        return None;
+    }
+    tauri::Url::parse(raw)
+        .ok()
+        .map(|url| format!("{}/", url.origin().ascii_serialization()))
+}
+
 fn is_shell_host(host: &str) -> bool {
     let host = host.trim_end_matches('.').to_ascii_lowercase();
     SHELL_HOSTS.contains(&host.as_str()) || host.ends_with(".localhost")
@@ -520,7 +899,10 @@ pub struct RecoverProfileRequest {
 
 impl RecoverProfileRequest {
     pub fn validate(&self) -> crate::Result<()> {
-        if !self.open.web_home || !is_isolated_profile(&self.open.profile) {
+        if !self.open.web_home
+            || !is_isolated_profile(&self.open.profile)
+            || !is_web_home_url(&self.open.url)
+        {
             return Err(crate::Error::InvalidRequest(
                 "Browser recovery requires an isolated Web home.",
             ));
@@ -721,6 +1103,26 @@ mod tests {
     }
 
     #[test]
+    fn isolated_app_home_identity_is_android_only_and_never_falls_back_to_shared() {
+        let profile = "10448f17-8fb9-40b9-a690-4d3aaafc4e31";
+        let target = "a".repeat(64);
+        let connection = "b".repeat(64);
+        let mut app = request("https://app.example/", profile);
+        app.key = format!("app-home:{profile}:{target}");
+        app.scope = Some(connection);
+        assert_eq!(app.validate().is_ok(), cfg!(target_os = "android"));
+
+        app.scope = Some("B".repeat(64));
+        assert!(app.validate().is_err());
+        app.scope = Some("b".repeat(64));
+        app.key = format!("app-home:{profile}:{}", "A".repeat(64));
+        assert!(app.validate().is_err());
+        app.key = format!("app-home:{profile}:{target}");
+        app.profile = SHARED_PROFILE.into();
+        assert!(app.validate().is_err());
+    }
+
+    #[test]
     fn web_home_requires_a_site_root_and_keeps_the_legacy_default() {
         let mut home = request("https://sumi.example/", "shared");
         home.web_home = true;
@@ -733,6 +1135,49 @@ mod tests {
         let legacy: OpenRequest = serde_json::from_str(r#"{"key":"old","url":"https://app.example/","title":"Old","profile":"shared"}"#).unwrap();
         assert!(!legacy.web_home);
         assert!(legacy.validate().is_ok());
+    }
+
+    #[test]
+    fn web_home_install_handoff_validates_shared_table_and_requires_non_resume() {
+        let profile = "10448f17-8fb9-40b9-a690-4d3aaafc4e31";
+        let cases: serde_json::Value =
+            serde_json::from_str(include_str!("../web-home-install-cases.json")).unwrap();
+        for case in cases["cases"].as_array().unwrap() {
+            let url = case["url"].as_str().unwrap();
+            let valid = case["valid"].as_bool().unwrap();
+            assert_eq!(is_web_home_install_url(url), valid, "{url}");
+            if let Ok(parsed) = tauri::Url::parse(url) {
+                let origin = parsed.origin().ascii_serialization();
+                let mut open = request(url, profile);
+                open.web_home = true;
+                open.key = format!("web-home:{profile}:{origin}");
+                open.resume = false;
+                if is_web_home_url(url) {
+                    assert!(open.validate().is_ok(), "root {url}");
+                } else {
+                    assert_eq!(open.validate().is_ok(), valid, "open {url}");
+                    open.resume = true;
+                    assert!(open.validate().is_err(), "resume must reject install {url}");
+                }
+            }
+        }
+        let install = "https://app.takosumi.com/install?source=git%3A%3Ahttps%3A%2F%2Fgithub.com%2Ftakos-inc%2Fyurucommu.git";
+        let mut cross_origin = request(install, profile);
+        cross_origin.web_home = true;
+        cross_origin.key = format!("web-home:{profile}:https://other.example");
+        assert!(cross_origin.validate().is_err());
+
+        let mut recovery = RecoverProfileRequest {
+            open: request(install, profile),
+            generation: "1".into(),
+        };
+        recovery.open.web_home = true;
+        recovery.open.key = format!("web-home:{profile}:https://app.takosumi.com");
+        assert!(recovery.validate().is_err());
+        assert_eq!(
+            web_home_root_url(install).as_deref(),
+            Some("https://app.takosumi.com/")
+        );
     }
 
     fn verified_client() -> BannerClient {
@@ -929,5 +1374,35 @@ mod tests {
         assert!(web("https://a.example/").validate().is_ok());
         assert!(web("http://a.example/").validate().is_err());
         assert!(web("https://ipc.localhost/").validate().is_err());
+    }
+
+    #[test]
+    fn retire_app_home_profile_accepts_specific_profile_or_scope_wide_retirement() {
+        let scope = "a".repeat(64);
+        let profile = "11111111-1111-4111-8111-111111111111".to_string();
+        assert!(RetireAppHomeProfileRequest {
+            profile: Some(profile.clone()),
+            scope: scope.clone(),
+        }
+        .validate()
+        .is_ok());
+        assert!(RetireAppHomeProfileRequest {
+            profile: None,
+            scope: scope.clone(),
+        }
+        .validate()
+        .is_ok());
+        assert!(RetireAppHomeProfileRequest {
+            profile: Some("shared".into()),
+            scope: scope.clone(),
+        }
+        .validate()
+        .is_err());
+        assert!(RetireAppHomeProfileRequest {
+            profile: None,
+            scope: "not-a-digest".into(),
+        }
+        .validate()
+        .is_err());
     }
 }

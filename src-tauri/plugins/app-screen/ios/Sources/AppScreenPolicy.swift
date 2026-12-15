@@ -337,8 +337,13 @@ enum AppScreenPolicy {
     }
 
     static func webHomeKey(_ url: String, profile: String) -> String? {
-        guard isWebHomeURL(url), let origin = origin(of: url) else { return nil }
+        guard (isWebHomeURL(url) || isWebHomeInstallURL(url)), let origin = origin(of: url) else { return nil }
         return profile == "shared" ? "web-home:\(origin)" : "web-home:\(profile):\(origin)"
+    }
+
+    static func webHomeRootURL(_ raw: String) -> String? {
+        guard (isWebHomeURL(raw) || isWebHomeInstallURL(raw)), let origin = origin(of: raw) else { return nil }
+        return origin + "/"
     }
 
     static func canClearProfile(_ profile: String, key: String) -> Bool {
@@ -359,6 +364,231 @@ enum AppScreenPolicy {
     static func isWebHomeURL(_ raw: String) -> Bool {
         guard isLaunchable(raw), let origin = origin(of: raw) else { return false }
         return raw == origin + "/"
+    }
+
+    private static let installHandoffMaxLength = 4_096
+    private static let allowedInstallParams: Set<String> = [
+        "source", "git", "ref", "sourcePath", "path", "name", "product", "return_uri", "handoff_nonce",
+    ]
+    private static let unsafeReturnURISchemes: Set<String> = [
+        "javascript", "data", "vbscript", "blob", "file", "about", "filesystem", "view-source",
+        "http", "intent", "content", "mailto", "tel", "sms", "facetime",
+        "itms", "itms-apps", "itms-services", "market", "app-settings", "prefs", "shortcuts",
+        "ftp", "ws", "wss", "takosumi", "web+takosumi",
+    ]
+
+    private static func hasUnsafeInstallBytes(_ value: String) -> Bool {
+        value.unicodeScalars.contains { $0.value <= 0x1F || $0.value == 0x7F }
+    }
+
+    private static func isCanonicalRepoDirPath(_ value: String) -> Bool {
+        if value.isEmpty || value.trimmingCharacters(in: .whitespacesAndNewlines) != value ||
+            value.utf8.count > 1_024 || value.hasPrefix("/") || value.hasPrefix("./") ||
+            value.hasSuffix("/") || value.contains("\\") || value.contains("\0") {
+            return false
+        }
+        let bytes = Array(value.utf8)
+        if bytes.count >= 2 && ((bytes[0] >= 65 && bytes[0] <= 90) || (bytes[0] >= 97 && bytes[0] <= 122)) && bytes[1] == 58 {
+            return false
+        }
+        if value == "." { return true }
+        return !value.split(separator: "/", omittingEmptySubsequences: false).contains {
+            $0.isEmpty || $0 == "." || $0 == ".."
+        }
+    }
+
+    private static func isValidHandoffProduct(_ value: String) -> Bool {
+        guard !value.isEmpty, value.utf8.count <= 64,
+              value.trimmingCharacters(in: .whitespacesAndNewlines) == value,
+              let first = value.unicodeScalars.first,
+              (first.value >= 97 && first.value <= 122) || (first.value >= 48 && first.value <= 57) else {
+            return false
+        }
+        return value.unicodeScalars.allSatisfy { scalar in
+            (scalar.value >= 97 && scalar.value <= 122) ||
+                (scalar.value >= 48 && scalar.value <= 57) ||
+                scalar == "." || scalar == "_" || scalar == ":" || scalar == "-"
+        }
+    }
+
+    private static func isValidHandoffNonce(_ value: String) -> Bool {
+        guard (16...128).contains(value.utf8.count),
+              value.trimmingCharacters(in: .whitespacesAndNewlines) == value else {
+            return false
+        }
+        return value.unicodeScalars.allSatisfy { scalar in
+            (scalar.value >= 65 && scalar.value <= 90) ||
+                (scalar.value >= 97 && scalar.value <= 122) ||
+                (scalar.value >= 48 && scalar.value <= 57) ||
+                scalar == "." || scalar == "_" || scalar == "-"
+        }
+    }
+
+    private static func isValidHandoffReturnURI(_ value: String) -> Bool {
+        guard !value.isEmpty, value.utf8.count <= 2_048,
+              value.trimmingCharacters(in: .whitespacesAndNewlines) == value,
+              !hasUnsafeInstallBytes(value),
+              let url = URL(string: value),
+              let scheme = url.scheme?.lowercased(),
+              !scheme.isEmpty,
+              !unsafeReturnURISchemes.contains(scheme),
+              !hasUserInfo(url), !hasRawUserInfo(value),
+              !value.contains("?"), !value.contains("#") else {
+            return false
+        }
+        guard let first = scheme.unicodeScalars.first, first.value >= 97 && first.value <= 122,
+              scheme.unicodeScalars.allSatisfy({
+                  ($0.value >= 97 && $0.value <= 122) || ($0.value >= 48 && $0.value <= 57) ||
+                      $0 == "+" || $0 == "." || $0 == "-"
+              }) else {
+            return false
+        }
+        if scheme == "https" {
+            return !(url.host ?? "").isEmpty
+        }
+        guard let sep = value.range(of: "://") else { return false }
+        let prefix = value[..<sep.lowerBound].lowercased()
+        let rest = value[sep.upperBound...]
+        guard prefix == scheme, !rest.isEmpty else { return false }
+        return !(url.host ?? "").isEmpty || !url.path.drop(while: { $0 == "/" }).isEmpty
+    }
+
+    private static func isValidHttpsGitURL(_ value: String) -> Bool {
+        guard !value.isEmpty, value.utf8.count <= 2_048,
+              value.trimmingCharacters(in: .whitespacesAndNewlines) == value,
+              value.hasPrefix("https://"),
+              !hasUnsafeInstallBytes(value),
+              !value.contains("?"), !value.contains("#"),
+              !hasRawUserInfo(value),
+              let url = URL(string: value),
+              url.scheme?.lowercased() == "https",
+              !(url.host ?? "").isEmpty,
+              !hasUserInfo(url),
+              let path = encodedPath(value),
+              path != "/", path.utf8.count > 1 else {
+            return false
+        }
+        return true
+    }
+
+    private static func parsePackedSource(_ value: String) -> (hasSubdir: Bool, hasRef: Bool)? {
+        guard !value.isEmpty, value.utf8.count <= 2_048,
+              value.trimmingCharacters(in: .whitespacesAndNewlines) == value,
+              !hasUnsafeInstallBytes(value),
+              value.hasPrefix("git::") else {
+            return nil
+        }
+        let rest = String(value.dropFirst(5))
+        guard !rest.contains("#") else { return nil }
+        let baseAndSubdir: String
+        var hasRef = false
+        if let qIdx = rest.firstIndex(of: "?") {
+            baseAndSubdir = String(rest[..<qIdx])
+            let query = rest[rest.index(after: qIdx)...]
+            let pairs = query.split(separator: "&", omittingEmptySubsequences: true)
+            guard pairs.count == 1 else { return nil }
+            let parts = pairs[0].split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+            guard let key = decodeQueryPart(String(parts[0])),
+                  let refVal = decodeQueryPart(parts.count > 1 ? String(parts[1]) : ""),
+                  key == "ref", !refVal.isEmpty,
+                  refVal.trimmingCharacters(in: .whitespacesAndNewlines) == refVal,
+                  refVal.utf8.count <= 512, !hasUnsafeInstallBytes(refVal) else {
+                return nil
+            }
+            hasRef = true
+        } else {
+            baseAndSubdir = rest
+        }
+        guard baseAndSubdir.hasPrefix("https://") else { return nil }
+        let afterSchemeStart = baseAndSubdir.index(baseAndSubdir.startIndex, offsetBy: 8)
+        let gitPart: String
+        var hasSubdir = false
+        if let subdirRange = baseAndSubdir.range(of: "//", range: afterSchemeStart..<baseAndSubdir.endIndex) {
+            gitPart = String(baseAndSubdir[..<subdirRange.lowerBound])
+            let subdir = String(baseAndSubdir[subdirRange.upperBound...])
+            guard isCanonicalRepoDirPath(subdir) else { return nil }
+            hasSubdir = true
+        } else {
+            gitPart = baseAndSubdir
+        }
+        guard isValidHttpsGitURL(gitPart) else { return nil }
+        return (hasSubdir: hasSubdir, hasRef: hasRef)
+    }
+
+    /// Strictly validates a same-origin Takosumi `/install?...` handoff URL
+    /// against the 9-parameter whitelist. Allowed on WebHome opens only when
+    /// `resume == false`.
+    static func isWebHomeInstallURL(_ raw: String) -> Bool {
+        guard !raw.isEmpty, raw.utf8.count <= installHandoffMaxLength,
+              raw.trimmingCharacters(in: .whitespacesAndNewlines) == raw,
+              !hasUnsafeInstallBytes(raw),
+              isLaunchable(raw),
+              !raw.contains("#"),
+              encodedPath(raw) == "/install",
+              let question = raw.firstIndex(of: "?") else {
+            return false
+        }
+        let query = raw[raw.index(after: question)...]
+        guard !query.isEmpty else { return false }
+        var seen: Set<String> = []
+        var hasSource = false
+        var sourceHasSubdir = false
+        var sourceHasRef = false
+        var hasGit = false
+        var hasRef = false
+        var hasPath = false
+        var hasProduct = false
+        var hasReturnURI = false
+        var hasNonce = false
+        for pair in query.split(separator: "&", omittingEmptySubsequences: true) {
+            let parts = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+            guard let key = decodeQueryPart(String(parts[0])),
+                  let value = decodeQueryPart(parts.count > 1 ? String(parts[1]) : "") else {
+                return false
+            }
+            guard allowedInstallParams.contains(key), seen.insert(key).inserted else { return false }
+            guard !value.isEmpty, value.utf8.count <= installHandoffMaxLength,
+                  value.trimmingCharacters(in: .whitespacesAndNewlines) == value,
+                  !hasUnsafeInstallBytes(value) else {
+                return false
+            }
+            switch key {
+            case "source":
+                guard let parsed = parsePackedSource(value) else { return false }
+                hasSource = true
+                sourceHasSubdir = parsed.hasSubdir
+                sourceHasRef = parsed.hasRef
+            case "git":
+                guard isValidHttpsGitURL(value) else { return false }
+                hasGit = true
+            case "ref":
+                guard value.utf8.count <= 512 else { return false }
+                hasRef = true
+            case "name":
+                guard value.utf8.count <= 96 else { return false }
+            case "sourcePath":
+                guard isCanonicalRepoDirPath(value) else { return false }
+            case "path":
+                guard isCanonicalRepoDirPath(value) else { return false }
+                hasPath = true
+            case "product":
+                guard isValidHandoffProduct(value) else { return false }
+                hasProduct = true
+            case "return_uri":
+                guard isValidHandoffReturnURI(value) else { return false }
+                hasReturnURI = true
+            case "handoff_nonce":
+                guard isValidHandoffNonce(value) else { return false }
+                hasNonce = true
+            default:
+                return false
+            }
+        }
+        if hasSource == hasGit { return false }
+        if (sourceHasSubdir && hasPath) || (sourceHasRef && hasRef) { return false }
+        if hasProduct != hasReturnURI { return false }
+        if hasNonce && !hasProduct { return false }
+        return true
     }
 
     static func isInScreen(_ rawUrl: String, origins: AppScreenOrigins?) -> Bool {
@@ -426,13 +656,18 @@ enum AppScreenPolicy {
         if !rawUrl.lowercased().hasPrefix("https://") { return false }
         if rawUrl.contains(where: { $0.isWhitespace }) { return false }
         if webHome {
-            guard let path = encodedPath(rawUrl), !accountsSignInPaths.contains(path) else { return false }
+            guard let path = encodedPath(rawUrl),
+                  !accountsSignInPaths.contains(path),
+                  path != "/install",
+                  path != "/install/" else { return false }
         }
         guard let origin = origin(of: rawUrl), webHome || origin == appOrigin,
               let host = URL(string: rawUrl)?.host, !isShellHost(host) else {
             return false
         }
         guard let question = rawUrl.firstIndex(of: "?") else { return true }
+        let path = webHome ? encodedPath(rawUrl) : nil
+        let isNewPath = path == "/new" || path == "/new/"
         let query = rawUrl[rawUrl.index(after: question)...]
         for pair in query.split(separator: "&", omittingEmptySubsequences: true) {
             let parts = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
@@ -441,6 +676,13 @@ enum AppScreenPolicy {
                 return false
             }
             if isCredential(name: name, value: value) { return false }
+            if webHome {
+                let lower = name.lowercased()
+                if lower == "handoff_nonce" || lower == "return_uri" ||
+                    (isNewPath && (lower == "source" || lower == "git")) {
+                    return false
+                }
+            }
         }
         return true
     }

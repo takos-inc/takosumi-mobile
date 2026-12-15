@@ -43,6 +43,11 @@ internal object AppScreenRegistry {
         /** URL the screen was opened with; reopening with it keeps the state. */
         var launchUrl: String = ""
         var lastUrl: String = ""
+        /** A visible root 4xx/5xx (or network error) must not suppress Home retry. */
+        var failedHomeDocument = false
+        fun isWebHomeRoot(url: String?): Boolean =
+            !popup && origins == null && url == launchUrl && ScreenRequest.isWebHomeUrl(launchUrl) &&
+                key == ScreenRequest.webHomeKey(launchUrl, profile)
         val resumeState = AppScreenResumeTracker()
         var title: String = ""
         var host: AppScreenActivity? = null
@@ -73,6 +78,36 @@ internal object AppScreenRegistry {
     fun get(key: String): Entry? = entries[key]?.takeUnless { it.destroyed }
 
     fun hasProfile(profile: String): Boolean = entries.values.any { !it.destroyed && it.profile == profile }
+
+    fun hasConflictingIsolatedApp(profile: String, scope: String): Boolean = entries.values.any {
+        !it.destroyed && !it.popup && it.profile == profile &&
+            !ScreenRequest.isIsolatedAppHome(it.key, profile, it.scope?.takeIf { value -> value == scope })
+    }
+
+    fun isolatedProfilesForScope(scope: String): Set<String> = entries.values
+        .filter {
+            !it.destroyed && !it.popup && it.profile != AppScreenProfiles.SHARED &&
+                ScreenRequest.isIsolatedAppHome(it.key, it.profile, it.scope?.takeIf { value -> value == scope })
+        }
+        .map { it.profile }
+        .toSet()
+
+    /** Drop only this app-home scope and its popups; Web homes and other profiles stay live. */
+    fun retireIsolatedApps(profile: String, scope: String) {
+        val roots = entries.values.filter {
+            !it.destroyed && !it.popup && it.profile == profile &&
+                ScreenRequest.isIsolatedAppHome(it.key, profile, it.scope?.takeIf { value -> value == scope })
+        }
+        for (root in roots) {
+            for (victim in withPopups(root)) {
+                entries.remove(victim.key)
+                val host = victim.host
+                host?.releaseEvictedWebView(victim)
+                destroy(victim, crashed = false)
+                if (!victim.popup) host?.retireIsolatedAppHome(profile, scope)
+            }
+        }
+    }
 
     fun obtain(context: Context, key: String, popup: Boolean = false, profile: String = AppScreenProfiles.SHARED): Entry {
         get(key)?.let {

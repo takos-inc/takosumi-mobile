@@ -417,6 +417,8 @@ public final class WebAppOperationTest {
         PageBaseline.Entry entry = entryPage.baseline.new Entry();
         PageBaseline.Snapshot[] baseline = {null};
         boolean[] fileSeenAfterTap = {false};
+        int[] landingTaps = {0};
+        long[] lastLandingTapAt = {0};
         long deadline = SystemClock.elapsedRealtime() + 60000;
         await("Actual anonymous Photopea File menu did not load for " + profile, () -> {
             if (bounds("File", false, false) != null) {
@@ -425,15 +427,19 @@ public final class WebAppOperationTest {
                 baseline[0] = initialBaseline(expected, deadline);
                 return baseline[0] != null;
             }
+            Rect viewport = visibleWebViewport(deadline);
+            Rect start = bounds("Start using Photopea", false, false);
             if (!entry.tapped()) {
-                Rect viewport = visibleWebViewport(deadline);
-                Rect start = bounds("Start using Photopea", false, false);
                 // The landing CTA re-lays out like the other panels; defer the
-                // tap until its rect survives half a second unchanged.
+                // tap until its rect survives half a second unchanged and is
+                // actually painted on screen (not stale post-scroll AX bounds).
                 if (start != null && viewport.contains(start) && stable("cta", start) != null
-                        && admitEntryGesture(entryPage, entry, true, deadline)) {
+                        && painted(start) && admitEntryGesture(entryPage, entry, true, deadline)) {
+                    landingTaps[0]++;
+                    lastLandingTapAt[0] = SystemClock.elapsedRealtime();
                     activity.trace("landing tap " + profile + " viewport=" + viewport.toShortString() + " action=" + start.toShortString());
                     tap(start);
+                    stable("cta", null);
                 } else if (!entry.scrolled()) {
                     // The original 320x640 capture places the first CTA below
                     // the WebView. Its offscreen bounds authorize only a native
@@ -443,8 +449,22 @@ public final class WebAppOperationTest {
                             && admitEntryGesture(entryPage, entry, false, deadline)) {
                         activity.trace("landing scroll " + profile + " viewport=" + viewport.toShortString() + " action=" + below.toShortString());
                         swipeUp(viewport);
+                        stable("cta", null);
                     }
                 }
+            } else if (landingTaps[0] < 3
+                    && SystemClock.elapsedRealtime() - lastLandingTapAt[0] >= 4000
+                    && start != null && viewport.contains(start) && stable("cta", start) != null
+                    && painted(start) && initialBaseline(entryPage, deadline) != null) {
+                // If Photopea's landing page shifted or swallowed the first tap
+                // before hydration finished, retry on freshly settled painted
+                // bounds for the same verified completed session (at most twice).
+                landingTaps[0]++;
+                lastLandingTapAt[0] = SystemClock.elapsedRealtime();
+                activity.trace("landing retry tap " + profile + " attempt=" + landingTaps[0]
+                    + " viewport=" + viewport.toShortString() + " action=" + start.toShortString());
+                tap(start);
+                stable("cta", null);
             }
             return false;
         }, 60, () -> {
@@ -554,14 +574,25 @@ public final class WebAppOperationTest {
     private void swipeUp(Rect viewport) {
         assertTrue(viewport.width() > 0 && viewport.height() > 0);
         long down = SystemClock.uptimeMillis();
+        float finalY = viewport.top + viewport.height() * 0.25f;
         for (int step = 0; step <= 12; step++) {
-            int action = step == 0 ? MotionEvent.ACTION_DOWN : step == 12 ? MotionEvent.ACTION_UP : MotionEvent.ACTION_MOVE;
+            int action = step == 0 ? MotionEvent.ACTION_DOWN : MotionEvent.ACTION_MOVE;
             float y = viewport.top + viewport.height() * (0.75f - 0.5f * step / 12);
             MotionEvent event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action,
                 viewport.exactCenterX(), y, 0);
             try { instrumentation.sendPointerSync(event); } finally { event.recycle(); }
-            if (step < 12) SystemClock.sleep(25);
+            SystemClock.sleep(25);
         }
+        // Hold briefly at the final drag position before lifting the finger so
+        // GeckoView sees a stationary drag instead of a high-velocity fling
+        // whose scroll inertia invalidates subsequent accessibility bounds.
+        SystemClock.sleep(150);
+        MotionEvent settle = MotionEvent.obtain(down, SystemClock.uptimeMillis(), MotionEvent.ACTION_MOVE,
+            viewport.exactCenterX(), finalY, 0);
+        try { instrumentation.sendPointerSync(settle); } finally { settle.recycle(); }
+        MotionEvent up = MotionEvent.obtain(down, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP,
+            viewport.exactCenterX(), finalY, 0);
+        try { instrumentation.sendPointerSync(up); } finally { up.recycle(); }
     }
 
     private void key(int code, int modifiers) {

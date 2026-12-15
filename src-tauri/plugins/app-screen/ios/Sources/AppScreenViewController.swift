@@ -133,6 +133,9 @@ struct AppScreenRequest {
     var client: AppScreenBannerClient?
 
     var appOrigin: String? { AppScreenPolicy.origin(of: url.absoluteString) }
+    var webHomeRootURL: URL? {
+        webHome ? AppScreenPolicy.webHomeRootURL(url.absoluteString).flatMap { URL(string: $0) } : nil
+    }
 
     /// What this screen shows; everything else goes to the browser view.
     var origins: AppScreenOrigins? {
@@ -335,6 +338,9 @@ final class AppScreenNavigator: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// a navigation that has not committed yet (no spoofing by slow loads).
     private(set) var committedURL: URL?
     private(set) var needsReload = false
+    /// A failed load may leave the same URL visible as an error page.
+    private(set) var lastFinishedURL: URL?
+    private var mainFrameResponseFailed = false
     private let resumeState = AppScreenResumeState()
 #if DEBUG
     private let witnessView = AppScreenNavigationWitness.nextView()
@@ -375,6 +381,7 @@ final class AppScreenNavigator: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func invalidate(_ webView: WKWebView) {
         cancelDownloads()
+        lastFinishedURL = nil
         observations.removeAll()
         webView.navigationDelegate = nil
         webView.uiDelegate = nil
@@ -612,6 +619,11 @@ final class AppScreenNavigator: NSObject, WKNavigationDelegate, WKUIDelegate {
         decidePolicyFor navigationResponse: WKNavigationResponse,
         decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void
     ) {
+        if navigationResponse.isForMainFrame,
+           let response = navigationResponse.response as? HTTPURLResponse,
+           response.statusCode >= 400 {
+            mainFrameResponseFailed = true
+        }
 #if DEBUG
         let responseWitness = witnessPolicy(.responsePolicyEntered, url: navigationResponse.response.url,
             mainFrame: navigationResponse.isForMainFrame, webView: webView)
@@ -671,6 +683,8 @@ final class AppScreenNavigator: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        lastFinishedURL = nil
+        mainFrameResponseFailed = false
 #if DEBUG
         witnessCallback(.provisional, webView, navigation)
 #endif
@@ -696,9 +710,13 @@ final class AppScreenNavigator: NSObject, WKNavigationDelegate, WKUIDelegate {
             resumeState.finish(navigationID(navigation), success: true, url: webView.url?.absoluteString)
         }
         refreshCommitted(webView)
+        let finishedCurrentPage = !mainFrameResponseFailed && !webView.isLoading && committedURL == webView.url
+        lastFinishedURL = finishedCurrentPage ? webView.url : nil
     }
 
     private func failedNavigation(_ webView: WKWebView, navigation: WKNavigation?, error: Error) {
+        lastFinishedURL = nil
+        mainFrameResponseFailed = true
         guard let navigation = navigation else { return }
         let info = (error as NSError).userInfo
         let failedURL = (info[NSURLErrorFailingURLErrorKey] as? URL)?.absoluteString
@@ -723,6 +741,7 @@ final class AppScreenNavigator: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        lastFinishedURL = nil
 #if DEBUG
         witnessContentTerminated(webView)
 #endif
@@ -882,6 +901,7 @@ final class AppScreenCoordinator {
     private var isolatedStores: [String: WKWebsiteDataStore] = [:]
     private var clearingProfiles: Set<String> = []
     private var sessions: [String: AppScreenSession] = [:]
+    private var suspendedPopups: [String: [AppScreenSession]] = [:]
     private var order: [String] = []
     private var visibleKeys: Set<String> = []
     private weak var screen: AppScreenViewController?
@@ -933,27 +953,36 @@ final class AppScreenCoordinator {
         let keep = existing != nil && existing?.webView.url != nil && existing?.scope == request.scope &&
             (request.resume || existing?.launchURL == request.url)
         let session = existing ?? makeSession(key: request.key, popup: false, configuration: configuration)
+        let homeURL = request.webHome ? (request.webHomeRootURL ?? request.url) : request.url
         session.profile = request.profile
-        if !keep { session.launchURL = request.url }
+        if !keep { session.launchURL = homeURL }
         session.webHome = request.webHome
         session.title = request.title
         session.scope = request.scope
         session.client = request.client
         session.navigator.origins = request.origins
-        session.navigator.fallbackURL = request.url
+        session.navigator.fallbackURL = homeURL
         let key = request.key
         let scope = request.scope
         let appOrigin = request.appOrigin
         let webHome = request.webHome
-        // Only an app opened as itself (tile, recent) keeps its last page; a
-        // deep-linked page never becomes it.
-        session.navigator.onCommitted = request.resume ? { url in
+        // Only an app opened as itself (tile, recent) or a Web home keeps its
+        // last page; a one-shot /install handoff itself is excluded by policy
+        // while subsequent ordinary navigation on that Web home still saves.
+        session.navigator.onCommitted = (request.resume || request.webHome) ? { url in
             AppScreenResume.record(url, key: key, scope: scope, appOrigin: appOrigin, webHome: webHome)
         } : nil
         touch(session.key)
 #if DEBUG
         session.navigator.witnessOpen(reused: existing != nil, kept: keep, resume: request.resume)
 #endif
+        let restoredPopups: [AppScreenSession]
+        if keep {
+            restoredPopups = (suspendedPopups.removeValue(forKey: session.key) ?? []).filter { sessions[$0.key] === $0 }
+        } else {
+            clearSuspendedPopups(for: session.key)
+            restoredPopups = []
+        }
         if !keep {
             let start = (request.resume ? AppScreenResume.recall(request) : nil) ?? request.url
 #if DEBUG
@@ -973,7 +1002,11 @@ final class AppScreenCoordinator {
             controller.modalPresentationStyle = .fullScreen
             controller.loadViewIfNeeded()
             screen = controller
-            topmost(from: presenter).present(controller, animated: true)
+            topmost(from: presenter).present(controller, animated: true) {
+                if !restoredPopups.isEmpty {
+                    controller.restorePopupChain(restoredPopups)
+                }
+            }
 #if DEBUG
             // The UIKit invocation returned, not its presentation completion.
             AppScreenNavigationWitness.recordPresentation(.requested, screen: controller.witnessScreen,
@@ -995,7 +1028,23 @@ final class AppScreenCoordinator {
         return session
     }
 
+    func suspendPopups(for key: String, popups: [AppScreenSession]) {
+        clearSuspendedPopups(for: key)
+        let live = popups.filter { sessions[$0.key] === $0 }
+        if !live.isEmpty { suspendedPopups[key] = live }
+    }
+
+    private func clearSuspendedPopups(for key: String) {
+        guard let popups = suspendedPopups.removeValue(forKey: key) else { return }
+        for popup in popups { remove(popup.key) }
+    }
+
+    func showShell() {
+        screen?.dismissToShell()
+    }
+
     func remove(_ key: String) {
+        clearSuspendedPopups(for: key)
         guard let session = sessions.removeValue(forKey: key) else { return }
         order.removeAll { $0 == key }
         visibleKeys.remove(key)
@@ -1078,10 +1127,8 @@ final class AppScreenCoordinator {
     }
 }
 
-/// One installed app in a WKWebView under a thin bar: the current host (always
-/// visible; there is no address field), back, reload, close and a menu with
-/// share, the browser view, Safari, the app's declared native app,
-/// 開き方を変える and switch apps.
+/// A Web home leads with its content and uses one top-trailing native menu.
+/// Legacy screens and popups retain the full host bar above their content.
 final class AppScreenViewController: UIViewController {
     private static let barColor = BrowserView.barColor
     private static let promptCooldown: TimeInterval = 5
@@ -1105,6 +1152,13 @@ final class AppScreenViewController: UIViewController {
     private let closeButton = UIButton(type: .system)
     private let progressView = UIProgressView(progressViewStyle: .bar)
     private let container = UIView()
+    private var fullChromeConstraints: [NSLayoutConstraint] = []
+    private var compactChromeConstraints: [NSLayoutConstraint] = []
+    private var legacyKeyboardBottomConstraint: NSLayoutConstraint?
+    private var legacyKeyboardObservers: [NSObjectProtocol] = []
+    private var compactChrome = false
+    private var menuSiteLabel: String?
+    private var menuCanGoBack: Bool?
 
     init(coordinator: AppScreenCoordinator, session: AppScreenSession) {
         self.coordinator = coordinator
@@ -1117,7 +1171,16 @@ final class AppScreenViewController: UIViewController {
         fatalError("init(coder:) is not supported")
     }
 
-    override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
+    deinit {
+        for observer in legacyKeyboardObservers { NotificationCenter.default.removeObserver(observer) }
+    }
+
+    override var preferredStatusBarStyle: UIStatusBarStyle {
+        if compactChrome {
+            return traitCollection.userInterfaceStyle == .dark ? .lightContent : .darkContent
+        }
+        return .lightContent
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -1165,6 +1228,8 @@ final class AppScreenViewController: UIViewController {
             attach(next)
             // The same session may come back with another declared app.
             menuButton.menu = makeMenu()
+            updateBar()
+            updateProgress()
         }
     }
 
@@ -1222,7 +1287,7 @@ final class AppScreenViewController: UIViewController {
         configure(menuButton, symbol: "ellipsis.circle", label: "メニュー")
         menuButton.showsMenuAsPrimaryAction = true
 
-        for item in [closeButton, hostLabel, backButton, reloadButton, menuButton] as [UIView] {
+        for item in [closeButton, backButton, hostLabel, reloadButton, menuButton] as [UIView] {
             bar.addArrangedSubview(item)
         }
 
@@ -1233,24 +1298,88 @@ final class AppScreenViewController: UIViewController {
         container.backgroundColor = .white
         container.translatesAutoresizingMaskIntoConstraints = false
 
-        view.addSubview(bar)
-        view.addSubview(progressView)
         view.addSubview(container)
+        view.addSubview(progressView)
+        view.addSubview(bar)
         let guide = view.safeAreaLayoutGuide
-        NSLayoutConstraint.activate([
+        fullChromeConstraints = [
             bar.topAnchor.constraint(equalTo: guide.topAnchor),
             bar.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: 4),
             bar.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -4),
-            bar.heightAnchor.constraint(equalToConstant: 44),
             progressView.topAnchor.constraint(equalTo: bar.bottomAnchor),
+            container.topAnchor.constraint(equalTo: progressView.bottomAnchor),
+            container.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ]
+        let compactContainerBottom: NSLayoutConstraint
+        if #available(iOS 15.0, *) {
+            // At rest the keyboard guide's top is the safe-area bottom; a
+            // docked keyboard keeps Web-home content above the keyboard.
+            compactContainerBottom = container.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor)
+        } else {
+            compactContainerBottom = container.bottomAnchor.constraint(equalTo: guide.bottomAnchor)
+            legacyKeyboardBottomConstraint = compactContainerBottom
+            for name in [UIResponder.keyboardWillChangeFrameNotification, UIResponder.keyboardWillHideNotification] {
+                legacyKeyboardObservers.append(NotificationCenter.default.addObserver(
+                    forName: name, object: nil, queue: .main) { [weak self] note in
+                        self?.updateLegacyKeyboardBottom(note)
+                    })
+            }
+        }
+        compactChromeConstraints = [
+            bar.topAnchor.constraint(equalTo: guide.topAnchor),
+            bar.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -8),
+            bar.widthAnchor.constraint(equalToConstant: 44),
+            container.topAnchor.constraint(equalTo: guide.topAnchor),
+            progressView.topAnchor.constraint(equalTo: guide.topAnchor),
+            compactContainerBottom,
+        ]
+        NSLayoutConstraint.activate([
+            bar.heightAnchor.constraint(equalToConstant: 44),
             progressView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             progressView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             progressView.heightAnchor.constraint(equalToConstant: 2),
-            container.topAnchor.constraint(equalTo: progressView.bottomAnchor),
             container.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             container.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            container.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
+        NSLayoutConstraint.activate(fullChromeConstraints)
+    }
+
+    private func setCompactChrome(_ compact: Bool) {
+        guard compactChrome != compact else { return }
+        NSLayoutConstraint.deactivate(compactChrome ? compactChromeConstraints : fullChromeConstraints)
+        NSLayoutConstraint.activate(compact ? compactChromeConstraints : fullChromeConstraints)
+        compactChrome = compact
+        view.backgroundColor = compact ? .secondarySystemBackground : Self.barColor
+        container.backgroundColor = compact ? .systemBackground : .white
+        let tint: UIColor = compact ? .label : .white
+        for button in [closeButton, backButton, reloadButton, menuButton] {
+            button.tintColor = tint
+        }
+        menuButton.backgroundColor = compact ? UIColor.secondarySystemBackground.withAlphaComponent(0.96) : .clear
+        menuButton.layer.cornerRadius = compact ? 12 : 0
+        menuButton.clipsToBounds = compact
+        view.bringSubviewToFront(progressView)
+        view.bringSubviewToFront(bar)
+        setNeedsStatusBarAppearanceUpdate()
+    }
+
+    /// The app target can still run on iOS 14, before keyboardLayoutGuide.
+    /// Follow only a full-width docked keyboard in that fallback.
+    private func updateLegacyKeyboardBottom(_ note: Notification) {
+        guard let constraint = legacyKeyboardBottomConstraint,
+              let window = viewIfLoaded?.window,
+              let screenFrame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
+        let inWindow = window.convert(screenFrame, from: window.screen.coordinateSpace)
+        let inView = view.convert(inWindow, from: window)
+        let docked = inView.maxY >= view.bounds.maxY - 2 &&
+            inView.minX <= 2 && inView.maxX >= view.bounds.maxX - 2
+        let overlap = docked ? max(0, view.safeAreaLayoutGuide.layoutFrame.maxY - inView.minY) : 0
+        constraint.constant = -overlap
+        guard compactChrome else { return }
+        let duration = note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? TimeInterval ?? 0.25
+        UIView.animate(withDuration: duration, delay: 0, options: .beginFromCurrentState) {
+            self.view.layoutIfNeeded()
+        }
     }
 
     private func configure(_ button: UIButton, symbol: String, label: String) {
@@ -1269,15 +1398,30 @@ final class AppScreenViewController: UIViewController {
             UIAction(title: "共有", image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in
                 self?.share()
             },
-            UIAction(title: "ブラウザの画面で開く", image: UIImage(systemName: "rectangle.portrait.on.rectangle.portrait")) { [weak self] _ in
+            UIAction(title: "アプリ内ブラウザで開く", image: UIImage(systemName: "rectangle.portrait.on.rectangle.portrait")) { [weak self] _ in
                 guard let self = self, let url = self.shareableURL() ?? self.session.launchURL else { return }
                 self.presentBrowserView(url)
             },
-            UIAction(title: "Safariで開く", image: UIImage(systemName: "safari")) { [weak self] _ in
+            UIAction(title: "外部ブラウザで開く", image: UIImage(systemName: "safari")) { [weak self] _ in
                 guard let url = self?.shareableURL() else { return }
                 self?.openExternally(url)
             },
         ]
+        if !session.popup && session.webHome {
+            actions.insert(UIAction(title: trustedSiteLabel(), image: UIImage(systemName: "lock.shield"),
+                                    attributes: .disabled) { _ in }, at: 0)
+            if session.webView.canGoBack {
+                actions.append(UIAction(title: "戻る", image: UIImage(systemName: "chevron.left")) { [weak self] _ in
+                    self?.backTapped()
+                })
+            }
+            actions.append(UIAction(title: "Takosumiホーム", image: UIImage(systemName: "house.fill")) { [weak self] _ in
+                self?.homeTapped()
+            })
+            actions.append(UIAction(title: "再読み込み", image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in
+                self?.session.webView.reload()
+            })
+        }
         if !session.popup, let client = session.client {
             let title = client.verified ? "\(client.name)で開く" : "\(client.name)で開く…"
             actions.append(
@@ -1296,10 +1440,6 @@ final class AppScreenViewController: UIViewController {
                 })
         }
         if !session.popup && session.webHome {
-            actions.insert(UIAction(title: "アプリホームへ", image: UIImage(systemName: "square.grid.2x2")) { [weak self] _ in
-                guard let self = self, let url = self.session.launchURL else { return }
-                self.session.webView.load(URLRequest(url: url))
-            }, at: 0)
             actions.append(UIAction(title: "接続先を切り替える", image: UIImage(systemName: "arrow.triangle.swap")) { [weak self] _ in
                 self?.switchApps()
             })
@@ -1309,6 +1449,13 @@ final class AppScreenViewController: UIViewController {
                 self?.closeScreen()
             })
         return UIMenu(title: "", children: actions)
+    }
+
+    private func trustedSiteLabel() -> String {
+        guard let url = session.navigator.committedURL, url.scheme?.lowercased() == "https" else {
+            return "表示中のサイト 未確認"
+        }
+        return "表示中のサイト \(AppScreenPolicy.displayHost(url))"
     }
 
     func updateBar() {
@@ -1321,12 +1468,26 @@ final class AppScreenViewController: UIViewController {
         hostLabel.accessibilityLabel = "表示中のサイト \(host)"
         backButton.isEnabled = webView.canGoBack
         backButton.alpha = webView.canGoBack ? 1 : 0.35
+        let directHome = session.webHome && !session.popup
+        setCompactChrome(directHome)
+        closeButton.isHidden = directHome
+        hostLabel.isHidden = directHome
+        backButton.isHidden = directHome
+        reloadButton.isHidden = directHome
+        let site = directHome ? trustedSiteLabel() : nil
+        menuButton.accessibilityValue = site
+        let canGoBack = directHome && webView.canGoBack
+        if menuSiteLabel != site || menuCanGoBack != canGoBack {
+            menuSiteLabel = site
+            menuCanGoBack = canGoBack
+            menuButton.menu = makeMenu()
+        }
     }
 
     func updateProgress() {
         guard isViewLoaded else { return }
         let webView = session.webView
-        progressView.isHidden = !webView.isLoading
+        progressView.isHidden = compactChrome || !webView.isLoading
         progressView.setProgress(Float(webView.estimatedProgress), animated: webView.isLoading)
     }
 
@@ -1334,6 +1495,17 @@ final class AppScreenViewController: UIViewController {
 
     @objc private func backTapped() {
         if session.webView.canGoBack { session.webView.goBack() }
+    }
+
+    @objc private func homeTapped() {
+        guard session.webHome, !session.popup, let root = session.launchURL,
+              AppScreenPolicy.isWebHomeURL(root.absoluteString) else { return }
+        let webView = session.webView
+        if session.navigator.lastFinishedURL == root && !webView.isLoading &&
+           !session.navigator.needsReload && session.navigator.committedURL == root && webView.url == root {
+            return
+        }
+        webView.load(URLRequest(url: root))
     }
 
     @objc private func reloadTapped() { session.webView.reload() }
@@ -1441,7 +1613,27 @@ final class AppScreenViewController: UIViewController {
         pendingDialog?.cancel()
     }
 
-    /// Back to the Takosumi home; the page stays alive for the next switch.
+    /// Back to the Takosumi home while preserving both the main screen and any
+    /// live popup sessions so cancelling a handoff returns without losing work.
+    func dismissToShell() {
+        let popups = popupChain()
+        for popupScreen in popups {
+            popupScreen.pendingDialog?.cancel()
+        }
+        pendingDialog?.cancel()
+        coordinator.suspendPopups(for: session.key, popups: popups.map { $0.session })
+        presentingViewController?.dismiss(animated: true)
+    }
+
+    func restorePopupChain(_ popups: [AppScreenSession]) {
+        guard let first = popups.first, presentingViewController != nil, !isBeingDismissed else { return }
+        let popupController = AppScreenViewController(coordinator: coordinator, session: first)
+        popupController.modalPresentationStyle = .fullScreen
+        present(popupController, animated: false) {
+            popupController.restorePopupChain(Array(popups.dropFirst()))
+        }
+    }
+
     private func switchApps() {
         removePopupChain()
         presentingViewController?.dismiss(animated: true)

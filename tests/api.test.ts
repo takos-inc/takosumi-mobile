@@ -12,6 +12,7 @@ import {
   approveRestoreRun,
   cancelRun,
   loadHome,
+  loadLauncherHome,
   loadWorkspaceHome,
   type MobileCapsule,
   type MobileRun,
@@ -31,6 +32,22 @@ const session: MobileSession = {
   scope: "openid profile offline_access capsules:read capsules:write",
   createdAt: "2026-07-20T00:00:00.000Z",
 };
+
+test("the Android launcher reads the installed list without loading Run or Workspace views", async () => {
+  const requests: string[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = new URL(String(input));
+    requests.push(url.pathname + url.search);
+    return Response.json({ apps: [{
+      capsuleId: "cap_installed", name: "Example", role: "member",
+      ownerDisplayName: "Owner", state: "active", primaryAction: "open",
+    }] });
+  }) as typeof fetch;
+  const home = await loadLauncherHome(session);
+  expect(home.apps.map((app) => app.capsuleId)).toEqual(["cap_installed"]);
+  expect(home.runs).toEqual([]);
+  expect(requests).toEqual(["/api/v1/apps?limit=100"]);
+});
 
 test("app-scoped Runs paginate without Capsule detail or Workspace lookups", async () => {
   const paths: string[] = [];

@@ -4,6 +4,7 @@ import {
   type AppScreenOpenRequest,
 } from "./app-screens.ts";
 import { isLaunchableAppScreenUrl } from "./url-policy.ts";
+import { isWebProfile } from "./web-connections.ts";
 
 /**
  * Calls into the product-owned `app-screen` Tauri plugin
@@ -132,7 +133,7 @@ export function createAppScreenOpener(input: {
     },
     async open(request) {
       await native("plugin:app-screen|open", {
-        payload: checkedRequest(request),
+        payload: checkedRequest(request, input.platform),
       });
     },
     async pinShortcut(request) {
@@ -202,9 +203,15 @@ function recordField(value: unknown, field: string): unknown {
     : undefined;
 }
 
-function checkedRequest(request: AppScreenOpenRequest): AppScreenOpenRequest {
+function checkedRequest(request: AppScreenOpenRequest, platform?: string): AppScreenOpenRequest {
   if (request.profile !== APP_SCREEN_PROFILE) {
-    throw new Error("App screens share one browsing profile.");
+    const keyParts = request.key.split(":");
+    if (platform !== "android" || !isWebProfile(request.profile) ||
+        !request.scope || !/^[0-9a-f]{64}$/u.test(request.scope) ||
+        keyParts.length !== 3 || keyParts[0] !== "app-home" ||
+        keyParts[1] !== request.profile || !/^[0-9a-f]{64}$/u.test(keyParts[2]!)) {
+      throw new Error("The app screen profile is invalid.");
+    }
   }
   if (!isLaunchableAppScreenUrl(request.url)) {
     throw new Error("Only https URLs can be opened in an app screen.");

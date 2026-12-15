@@ -35,6 +35,7 @@
     "tauri:android:dev": "bunx tauri android dev",
     "tauri:android:build": "bunx tauri android build",
     "tauri:ios:init": "bun ../mobile-kit/scripts/init-tauri-mobile-native.mjs --platform ios --apple-environment development",
+    "tauri:ios:init:release": "bun ../mobile-kit/scripts/init-tauri-mobile-native.mjs --platform ios --apple-environment production",
     "tauri:ios:dev": "bunx tauri ios dev",
     "tauri:ios:build": "bunx tauri ios build",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p relay/tsconfig.json"

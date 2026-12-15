@@ -6,7 +6,7 @@ import {
   requestPermissions,
   scan,
 } from "@tauri-apps/plugin-barcode-scanner";
-import { authenticate } from "@tauri-apps/plugin-biometric";
+import { authenticate, checkStatus } from "@tauri-apps/plugin-biometric";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { getCurrent, onOpenUrl } from "@tauri-apps/plugin-deep-link";
 import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
@@ -21,6 +21,7 @@ import { load } from "@tauri-apps/plugin-store";
 import { Stronghold } from "@tauri-apps/plugin-stronghold";
 import {
   createTauriMobileDefaultProductBridge,
+  createTauriSafeFetch,
   detectTauriRuntime,
   isTauriMobilePlatform,
   type NativeBridge,
@@ -38,6 +39,7 @@ import {
   type PushListen,
   type PushNative,
 } from "./push-native.ts";
+import { installTauriGlobalFetch } from "./tauri-global-fetch.ts";
 
 export function isUnsupportedTauriDesktop(): boolean {
   return detectTauriRuntime() && !isTauriMobilePlatform(platform());
@@ -93,7 +95,9 @@ export function createProductNativeBridge(): NativeBridge {
   if (isUnsupportedTauriDesktop()) {
     throw new Error("Takosumi Mobile supports only iOS and Android.");
   }
-  if (detectTauriRuntime()) globalThis.fetch = tauriFetch as typeof fetch;
+  if (detectTauriRuntime()) {
+    installTauriGlobalFetch(createTauriSafeFetch(tauriFetch));
+  }
   const opener = { openUrl };
   return createTauriMobileDefaultProductBridge({
     productAdapter,
@@ -112,7 +116,25 @@ export function createProductNativeBridge(): NativeBridge {
       checkPermissions,
       requestPermissions,
     },
-    biometric: { authenticate },
+    biometric: {
+      authenticate,
+      // `tauri-plugin-biometric`'s status check inspects biometrics only, whereas
+      // Takosumi enables `allowDeviceCredential: true` so passcode/PIN-only devices
+      // still unlock through the OS prompt when only biometry itself is unavailable.
+      checkStatus: async () => {
+        const status = await checkStatus();
+        if (status.isAvailable) return status;
+        const biometricOnlyUnavailable = new Set([
+          "biometryNotEnrolled",
+          "biometryNotAvailable",
+          "biometryLockout",
+        ]);
+        if (status.errorCode && biometricOnlyUnavailable.has(status.errorCode)) {
+          return { isAvailable: true };
+        }
+        return status;
+      },
+    },
     clipboard: { writeText },
   });
 }

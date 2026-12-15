@@ -75,11 +75,13 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
         .invoke_handler(tauri::generate_handler![
             commands::capabilities,
             commands::clear_profile,
+            commands::retire_app_home_profile,
             commands::open,
             commands::pin_shortcut,
             commands::open_client,
             commands::open_browser_view,
             commands::open_web,
+            commands::show_shell,
             commands::take_pending_action
         ])
         .setup(|app, api| {

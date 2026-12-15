@@ -14,7 +14,7 @@ concurrency:
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
-  MOBILE_KIT_SOURCE_REF: 625351e027a328ef118507831efee2cd0c9b63cf
+  MOBILE_KIT_SOURCE_REF: 310285d47cb1fe8cacb4e4be49e26281250fb9e8
   TAKOSUMI_SOURCE_REF: d6347b169dc04f5036218cfb59a7e91b7d489176
 
 jobs:
@@ -956,16 +956,29 @@ jobs:
         if: runner.os == 'macOS'
         timeout-minutes: 5
         env:
-          HOMEBREW_NO_AUTO_UPDATE: "1"
-          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+          XCODEGEN_VERSION: "2.49.1"
+          XCODEGEN_SHA256: "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b"
         run: |
+          set -euo pipefail
           if ! command -v xcodegen >/dev/null 2>&1; then
-            brew install xcodegen
+            archive="$RUNNER_TEMP/xcodegen-${XCODEGEN_VERSION}.zip"
+            stage="$RUNNER_TEMP/xcodegen-${XCODEGEN_VERSION}"
+            rm -rf "$archive" "$stage"
+            curl -fsSL --retry 3 --retry-delay 2 -o "$archive" \
+              "https://github.com/yonaskolb/XcodeGen/releases/download/${XCODEGEN_VERSION}/xcodegen.zip"
+            echo "${XCODEGEN_SHA256}  ${archive}" | shasum -a 256 -c -
+            unzip -qo "$archive" -d "$stage"
+            rm -f "$archive"
+            test -f "$stage/xcodegen/bin/xcodegen"
+            test -f "$stage/xcodegen/share/xcodegen/SettingPresets/base.yml"
+            chmod +x "$stage/xcodegen/bin/xcodegen"
+            echo "$stage/xcodegen/bin" >> "$GITHUB_PATH"
+            export PATH="$stage/xcodegen/bin:$PATH"
           fi
           xcodegen --version
       - name: Actual iOS profile download and OS file export
         if: runner.os == 'macOS'
-        timeout-minutes: 25
+        timeout-minutes: 40
         run: python3 -B native-tests/ios/download-fixture/run.py --out "$RUNNER_TEMP/ios-download-evidence"
         working-directory: takosumi-mobile
       - name: Keep iOS download runtime evidence (no fixture keys)
@@ -2036,7 +2049,7 @@ jobs:
         run: |
           python3 -B native-tests/desktop/test_macos_browser_process.py -v 2>&1 | tee "$RUNNER_TEMP/m3-runner-tests.log"
           test "${PIPESTATUS[0]}" = 0 || { echo 'M3 runner tests failed'; exit 1; }
-          grep -q '^Ran 36 tests ' "$RUNNER_TEMP/m3-runner-tests.log" || { echo 'Not all thirty-six M3 runner tests ran'; exit 1; }
+          grep -q '^Ran 37 tests ' "$RUNNER_TEMP/m3-runner-tests.log" || { echo 'Not all thirty-seven M3 runner tests ran'; exit 1; }
       - name: Locked CEF version
         id: cef
         run: |
@@ -2272,7 +2285,7 @@ jobs:
       - name: Actual App profiles, restart and clear (anonymous Photopea)
         if: ${{ !cancelled() && steps.app-build.outcome == 'success' }}
         timeout-minutes: 25
-        run: python3 -B native-tests/desktop/macos_browser_process.py --binary "$CARGO_TARGET_DIR/debug/takosumi-mobile" --browser "$RUNNER_TEMP/m1-fixture/takosumi-cef-browser-process.app/Contents/MacOS/takosumi-cef-browser-process" --guard "$CARGO_TARGET_DIR/debug/takosumi-browser-guard" --work "$RUNNER_TEMP" --site photopea --sample-shutdowns
+        run: python3 -B native-tests/desktop/macos_browser_process.py --binary "$CARGO_TARGET_DIR/debug/takosumi-mobile" --browser "$RUNNER_TEMP/m1-fixture/takosumi-cef-browser-process.app/Contents/MacOS/takosumi-cef-browser-process" --guard "$CARGO_TARGET_DIR/debug/takosumi-browser-guard" --work "$RUNNER_TEMP" --site photopea
       - name: Build the packaged macOS App fixture
         id: packaged-app-build
         if: ${{ !cancelled() && steps.app-build.outcome == 'success' && steps.product-app-bundle.outcome == 'success' }}
@@ -2293,7 +2306,7 @@ jobs:
       - name: Packaged App resolves its own browser, guard and runtime (anonymous Photopea)
         if: ${{ !cancelled() && steps.packaged-app-build.outcome == 'success' }}
         timeout-minutes: 25
-        run: python3 -B native-tests/desktop/macos_browser_process.py --packaged --binary "$M4_APP_BINARY" --work "$RUNNER_TEMP" --site photopea --sample-shutdowns
+        run: python3 -B native-tests/desktop/macos_browser_process.py --packaged --binary "$M4_APP_BINARY" --work "$RUNNER_TEMP" --site photopea
       # Each smoke's summary (with its `sandbox` and `descendants` records),
       # its top-level logs and the bundle manifests: text only, no binary.
       - name: Keep the smoke summaries

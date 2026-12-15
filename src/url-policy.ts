@@ -334,13 +334,23 @@ export function isRememberableAppScreenUrl(
     return false;
   }
   if ((!webHome && url.origin !== appOrigin) || !isLaunchableAppScreenUrl(rawUrl)) return false;
-  if (webHome && ACCOUNTS_SIGN_IN_PATHS.has(url.pathname)) return false;
+  if (webHome && (ACCOUNTS_SIGN_IN_PATHS.has(url.pathname) || url.pathname === "/install" || url.pathname === "/install/")) return false;
   if (/\s/u.test(rawUrl)) return false;
   const query = rawUrl.includes("?") ? rawUrl.slice(rawUrl.indexOf("?") + 1) : "";
   for (const pair of query.split("&")) {
     if (!pair) continue;
     const parsed = queryPair(pair);
     if (!parsed || isCredentialPair(parsed)) return false;
+    if (webHome) {
+      const lower = parsed.name.toLowerCase();
+      if (
+        lower === "handoff_nonce" ||
+        lower === "return_uri" ||
+        ((url.pathname === "/new" || url.pathname === "/new/") && (lower === "source" || lower === "git"))
+      ) {
+        return false;
+      }
+    }
   }
   return true;
 }

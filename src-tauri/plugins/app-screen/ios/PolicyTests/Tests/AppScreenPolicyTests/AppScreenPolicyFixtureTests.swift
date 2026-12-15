@@ -116,6 +116,21 @@ final class AppScreenPolicyFixtureTests: XCTestCase {
         }
     }
 
+    func testWebHomeInstallHandoffMatchesSharedTable() throws {
+        let cases = try XCTUnwrap(fixture("web-home-install-cases.json")["cases"] as? [[String: Any]])
+        let profile = "11111111-1111-4111-8111-111111111111"
+        for item in cases {
+            let url = try XCTUnwrap(item["url"] as? String)
+            let valid = try XCTUnwrap(item["valid"] as? Bool)
+            XCTAssertEqual(AppScreenPolicy.isWebHomeInstallURL(url), valid, url)
+            if valid {
+                let origin = try XCTUnwrap(AppScreenPolicy.origin(of: url))
+                XCTAssertEqual(AppScreenPolicy.webHomeKey(url, profile: profile), "web-home:\(profile):\(origin)")
+                XCTAssertEqual(AppScreenPolicy.webHomeRootURL(url), origin + "/")
+            }
+        }
+    }
+
     func testNativeNavigationOutcomesMatchSharedTransitions() throws {
         let events = try XCTUnwrap(fixture("resume-navigation-cases.json")["events"] as? [[String: Any]])
         var state = AppScreenResumeState()

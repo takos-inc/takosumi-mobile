@@ -564,6 +564,41 @@ mod tests {
         assert_eq!(*saved.borrow(), ["https://app.example/document/1"]);
     }
     #[test]
+    fn install_handoff_urls_never_replace_remembered_page_but_subsequent_pages_save() {
+        let (state, saved) = recording();
+        state.begin(1);
+        state.commit(1, false);
+        state.finish(1, true, Some("https://app.example/document/1"));
+        state.begin(2);
+        state.commit(2, false);
+        state.finish(
+            2,
+            true,
+            Some("https://sumi.example/install?source=yurucommu"),
+        );
+        state.observe(Some("https://sumi.example/install?source=yurucommu"));
+        state.observe_history(Some("https://sumi.example/install?source=yurucommu"));
+        state.begin(3);
+        state.commit(3, false);
+        state.finish(
+            3,
+            true,
+            Some("https://sumi.example/new?source=yurucommu&product=yurucommu&return_uri=yurucommu%3A%2F%2Fconnect&handoff_nonce=abcdefghijklmnop1234"),
+        );
+        state.observe_history(Some("https://sumi.example/new?source=yurucommu"));
+        assert_eq!(*saved.borrow(), ["https://app.example/document/1"]);
+        state.begin(4);
+        state.commit(4, false);
+        state.finish(4, true, Some("https://sumi.example/apps/yurucommu"));
+        assert_eq!(
+            *saved.borrow(),
+            [
+                "https://app.example/document/1",
+                "https://sumi.example/apps/yurucommu"
+            ]
+        );
+    }
+    #[test]
     fn gtk_stock_error_cannot_keep_the_old_document_qualified() {
         let (state, saved) = recording();
         state.begin(1);

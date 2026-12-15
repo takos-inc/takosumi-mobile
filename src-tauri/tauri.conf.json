@@ -35,7 +35,10 @@
       "icons/icon.ico"
     ],
     "android": { "minSdkVersion": 28 },
-    "iOS": { "template": "src-tauri/ios-project.yml" }
+    "iOS": {
+      "minimumSystemVersion": "15.4",
+      "template": "src-tauri/ios-project.yml"
+    }
   },
   "plugins": {
     "deep-link": {

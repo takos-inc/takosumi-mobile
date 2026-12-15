@@ -1,6 +1,7 @@
 package com.takosumi.appscreen
 
 import android.app.Activity
+import android.content.Intent
 import android.graphics.Color
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
@@ -93,17 +94,47 @@ class AppScreenPlugin(private val activity: Activity) : Plugin(activity) {
 
     @Command
     fun open(invoke: Invoke) {
-        val request = screenRequestOrReject(invoke) ?: return
-        if (AppScreenProfileData.isClearing(request.profile)) {
-            invoke.reject("この接続先の保存データを消去しています。")
-            return
+        activity.runOnUiThread {
+            val request = try {
+                screenRequestOrReject(invoke)
+            } catch (_: Exception) {
+                invoke.reject("The app screen could not be opened.")
+                return@runOnUiThread
+            } ?: return@runOnUiThread
+            if (AppScreenProfileData.isClearing(request.profile)) {
+                invoke.reject("この接続先の保存データを消去しています。")
+                return@runOnUiThread
+            }
+            try {
+                AppScreenLaunch.remember(activity, request)
+                if (!AppScreenLaunch.allowInProcessLaunch(request)) {
+                    invoke.reject("This isolated app session is no longer available.")
+                    return@runOnUiThread
+                }
+                activity.startActivity(AppScreenLaunch.documentIntent(activity, request))
+                invoke.resolve()
+            } catch (_: Exception) {
+                AppScreenLaunch.cancelInProcessLaunch(request)
+                invoke.reject("The app screen could not be opened.")
+            }
         }
-        try {
-            AppScreenLaunch.remember(activity, request)
-            activity.startActivity(AppScreenLaunch.documentIntent(activity, request))
-            invoke.resolve()
-        } catch (_: Exception) {
-            invoke.reject("The app screen could not be opened.")
+    }
+
+    @InvokeArg
+    class RetireAppHomeProfileArgs {
+        var profile: String? = null
+        var scope: String = ""
+    }
+
+    @Command
+    fun retireAppHomeProfile(invoke: Invoke) {
+        val args = invoke.parseArgs(RetireAppHomeProfileArgs::class.java)
+        activity.runOnUiThread {
+            if (AppScreenLaunch.retireIsolatedAppProfile(args.profile?.ifEmpty { null }, args.scope)) {
+                invoke.resolve(JSObject().apply { put("retired", true) })
+            } else {
+                invoke.reject("This isolated app session does not match the requested scope.")
+            }
         }
     }
 
@@ -171,6 +202,21 @@ class AppScreenPlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
 
+    /** Bring the Tauri shell activity forward without closing live screens. */
+    @Command
+    fun showShell(invoke: Invoke) {
+        activity.runOnUiThread {
+            try {
+                activity.packageManager.getLaunchIntentForPackage(activity.packageName)?.apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                }?.let { activity.startActivity(it) }
+            } catch (_: Exception) {
+                // Best-effort shell foregrounding.
+            }
+            invoke.resolve()
+        }
+    }
+
     /** The action an app screen's bar left for the shell, once. */
     @Command
     fun takePendingAction(invoke: Invoke) {
@@ -184,7 +230,10 @@ class AppScreenPlugin(private val activity: Activity) : Plugin(activity) {
 
     private fun screenRequestOrReject(invoke: Invoke): ScreenRequest? {
         val args = invoke.parseArgs(OpenScreenArgs::class.java)
-        if (!AppScreenProfiles.isValid(args.profile) || (!args.webHome && args.profile != SHARED_PROFILE)) {
+        if (!AppScreenProfiles.isValid(args.profile) ||
+            (!args.webHome && args.profile != SHARED_PROFILE &&
+                !ScreenRequest.isIsolatedAppHome(args.key, args.profile, args.scope))
+        ) {
             invoke.reject("Only Web homes may select an isolated browsing profile.")
             return null
         }
@@ -196,6 +245,10 @@ class AppScreenPlugin(private val activity: Activity) : Plugin(activity) {
             invoke.reject("App screen key is invalid.")
             return null
         }
+        if (!args.webHome && args.profile == SHARED_PROFILE && args.key.startsWith("app-home:")) {
+            invoke.reject("An app-home screen requires its isolated profile.")
+            return null
+        }
         val liveProfile = AppScreenRegistry.get(args.key)?.profile
         if (liveProfile != null && liveProfile != args.profile) {
             invoke.reject("A live screen cannot change its browsing profile.")
@@ -205,9 +258,10 @@ class AppScreenPlugin(private val activity: Activity) : Plugin(activity) {
             invoke.reject("Only https URLs can be opened in an app screen.")
             return null
         }
-        if (args.webHome && (!ScreenRequest.isWebHomeUrl(args.url) || args.client != null ||
+        if (args.webHome && (!(ScreenRequest.isWebHomeUrl(args.url) ||
+                (!args.resume && ScreenRequest.isWebHomeInstallUrl(args.url))) || args.client != null ||
                 args.key != ScreenRequest.webHomeKey(args.url, args.profile))) {
-            invoke.reject("A Web home must be an https site root without a native client.")
+            invoke.reject("A Web home must be an https site root or validated /install handoff without a native client.")
             return null
         }
         val accountsOrigins = ScreenRequest.checkedAccountsOrigins(args.accountsOrigins?.toList()) ?: run {
