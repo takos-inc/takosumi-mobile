@@ -8,6 +8,7 @@ import ssl
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import Mock, patch
@@ -1150,6 +1151,33 @@ class HarnessTests(unittest.TestCase):
         with patch.object(fixture_runner.time, "monotonic", return_value=1870.0):
             with self.assertRaises(RuntimeError):
                 fixture_runner.bounded_test_timeout(1200, 1920.0)
+
+    def test_fixture_server_stop_is_bounded_when_never_started_or_stalled(self):
+        with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR", "/root/dev/tmp")) as raw:
+            _ca, cert, key = certificate(Path(raw))
+            unstarted = FixtureServer(cert, key)
+            unstarted.stop(timeout=0.2)
+
+            stalled = FixtureServer(cert, key)
+            stalled.start()
+            release = threading.Event()
+            closed = []
+            original_shutdown = stalled.shutdown
+            original_close = stalled.server_close
+            try:
+                with patch.object(stalled, "shutdown", side_effect=lambda: release.wait(5)), \
+                     patch.object(stalled, "server_close", side_effect=lambda: (closed.append(True), original_close())):
+                    started = time.monotonic()
+                    with self.assertRaises(RuntimeError):
+                        stalled.stop(timeout=0.1)
+                    elapsed = time.monotonic() - started
+                self.assertEqual(closed, [True])
+                self.assertLess(elapsed, 2.0)
+            finally:
+                release.set()
+                original_shutdown()
+                original_close()
+                stalled.thread.join(timeout=5)
 
 
 if __name__ == "__main__":

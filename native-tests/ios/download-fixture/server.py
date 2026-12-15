@@ -3,6 +3,7 @@ import http.server
 import secrets
 import ssl
 import threading
+import time
 from http.cookies import SimpleCookie
 
 COOKIE_BYTES = b"Takosumi same-profile cookie download\n"
@@ -30,11 +31,29 @@ class FixtureServer(http.server.ThreadingHTTPServer):
     def start(self):
         self.thread.start()
 
-    def stop(self):
+    def stop(self, timeout=5):
         self.stopping.set()
-        self.shutdown()
-        self.server_close()
-        self.thread.join(timeout=5)
+        deadline = time.monotonic() + timeout
+        stopper = None
+        shutdown_error = []
+        if self.thread.ident is not None:
+            def _shutdown():
+                try:
+                    self.shutdown()
+                except Exception as error:
+                    shutdown_error.append(error)
+            stopper = threading.Thread(target=_shutdown, daemon=True)
+            stopper.start()
+            stopper.join(timeout=max(0.0, deadline - time.monotonic()))
+        try:
+            self.server_close()
+        finally:
+            if self.thread.ident is not None:
+                self.thread.join(timeout=max(0.0, deadline - time.monotonic()))
+        if stopper is not None and stopper.is_alive():
+            raise RuntimeError("Owned HTTPS server did not stop")
+        if shutdown_error:
+            raise shutdown_error[0]
         if self.thread.is_alive():
             raise RuntimeError("Owned HTTPS server did not stop")
 

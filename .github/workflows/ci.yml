@@ -954,13 +954,26 @@ jobs:
         working-directory: takosumi-mobile
       - name: Prepare the standalone iOS project generator
         if: runner.os == 'macOS'
-        timeout-minutes: 10
+        timeout-minutes: 5
         env:
-          HOMEBREW_NO_AUTO_UPDATE: "1"
-          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+          XCODEGEN_VERSION: "2.49.1"
+          XCODEGEN_SHA256: "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b"
         run: |
+          set -euo pipefail
           if ! command -v xcodegen >/dev/null 2>&1; then
-            brew install xcodegen
+            archive="$RUNNER_TEMP/xcodegen-${XCODEGEN_VERSION}.zip"
+            stage="$RUNNER_TEMP/xcodegen-${XCODEGEN_VERSION}"
+            rm -rf "$archive" "$stage"
+            curl -fsSL --retry 3 --retry-delay 2 -o "$archive" \
+              "https://github.com/yonaskolb/XcodeGen/releases/download/${XCODEGEN_VERSION}/xcodegen.zip"
+            echo "${XCODEGEN_SHA256}  ${archive}" | shasum -a 256 -c -
+            unzip -qo "$archive" -d "$stage"
+            rm -f "$archive"
+            test -f "$stage/xcodegen/bin/xcodegen"
+            test -f "$stage/xcodegen/share/xcodegen/SettingPresets/base.yml"
+            chmod +x "$stage/xcodegen/bin/xcodegen"
+            echo "$stage/xcodegen/bin" >> "$GITHUB_PATH"
+            export PATH="$stage/xcodegen/bin:$PATH"
           fi
           xcodegen --version
       - name: Actual iOS profile download and OS file export

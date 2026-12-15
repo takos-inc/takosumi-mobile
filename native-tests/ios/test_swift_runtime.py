@@ -5,7 +5,9 @@ from pathlib import Path
 import plistlib
 import tempfile
 import unittest
+from unittest.mock import patch
 
+import swift_runtime
 from swift_runtime import inspect, rpaths, require_swift_search
 
 
@@ -110,6 +112,17 @@ class Controls(unittest.TestCase):
         (app / "Frameworks").symlink_to(other)
         with self.assertRaises(RuntimeError):
             inspect(app, app.parent, self.command)
+        # Plain file named Frameworks is rejected instead of treated as empty.
+        (app / "Frameworks").unlink()
+        (app / "Frameworks").write_bytes(b"not a directory")
+        with self.assertRaises(RuntimeError):
+            inspect(app, app.parent, self.command)
+        # Unreadable Frameworks directory fails closed instead of silently returning empty.
+        (app / "Frameworks").unlink()
+        (app / "Frameworks").mkdir()
+        with patch.object(swift_runtime.os, "scandir", side_effect=PermissionError("denied")):
+            with self.assertRaises(RuntimeError):
+                inspect(app, app.parent, self.command)
 
     def test_image_replacement_during_native_inspection_is_rejected(self):
         app = self.app()

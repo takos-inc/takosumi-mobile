@@ -1,6 +1,7 @@
 """Inspect the actual Simulator App's Swift load commands; never rewrite binaries."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import plistlib
 import platform
@@ -82,8 +83,22 @@ def inspect(bundle, owner, command):
     arch = platform.machine()
     require(arch in ("arm64", "x86_64"), "Unsupported Simulator SDK architecture")
     frameworks = bundle / "Frameworks"
-    require(not frameworks.is_symlink(), "Linked App/runtime content refused")
-    libraries = sorted(frameworks.glob("*.dylib")) if frameworks.is_dir() else []
+    try:
+        frameworks_stat = frameworks.lstat()
+    except FileNotFoundError:
+        frameworks_stat = None
+    if frameworks_stat is None:
+        libraries = []
+    else:
+        require(not stat.S_ISLNK(frameworks_stat.st_mode), "Linked App/runtime content refused")
+        require(stat.S_ISDIR(frameworks_stat.st_mode), "Expected Frameworks directory in App bundle")
+        try:
+            with os.scandir(frameworks) as entries:
+                libraries = sorted(
+                    Path(entry.path) for entry in entries if entry.name.endswith(".dylib")
+                )
+        except OSError as error:
+            raise RuntimeError("Unable to inspect App Frameworks directory") from error
     min_os = parse_os_version(info.get("MinimumOSVersion"))
     require(len(libraries) <= 32, "Excessive runtime images")
     if min_os is not None and min_os >= (15, 0, 0):
