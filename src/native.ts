@@ -21,8 +21,8 @@ import { load } from "@tauri-apps/plugin-store";
 import { Stronghold } from "@tauri-apps/plugin-stronghold";
 import {
   createTauriMobileDefaultProductBridge,
-  createTauriSafeFetch,
   detectTauriRuntime,
+  installTauriSafeGlobalFetch,
   isTauriMobilePlatform,
   type NativeBridge,
 } from "@takosjp/mobile-kit";
@@ -39,7 +39,6 @@ import {
   type PushListen,
   type PushNative,
 } from "./push-native.ts";
-import { installTauriGlobalFetch } from "./tauri-global-fetch.ts";
 
 export function isUnsupportedTauriDesktop(): boolean {
   return detectTauriRuntime() && !isTauriMobilePlatform(platform());
@@ -96,7 +95,7 @@ export function createProductNativeBridge(): NativeBridge {
     throw new Error("Takosumi Mobile supports only iOS and Android.");
   }
   if (detectTauriRuntime()) {
-    installTauriGlobalFetch(createTauriSafeFetch(tauriFetch));
+    installTauriSafeGlobalFetch(tauriFetch);
   }
   const opener = { openUrl };
   return createTauriMobileDefaultProductBridge({

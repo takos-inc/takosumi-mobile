@@ -1,7 +1,12 @@
 import { expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { createTauriSafeFetch, type NativeBridge } from "@takosjp/mobile-kit";
+import {
+  createTauriRoutedFetch,
+  createTauriSafeFetch,
+  installTauriSafeGlobalFetch,
+  type NativeBridge,
+} from "@takosjp/mobile-kit";
 import installCases from "../src-tauri/plugins/app-screen/web-home-install-cases.json";
 import {
   markInstallHandoffHandled,
@@ -10,10 +15,6 @@ import {
   withInstallHandoffDeepLinks,
   type ParsedInstallHandoffDeepLink,
 } from "../src/install-handoff.ts";
-import {
-  createTauriGlobalFetch,
-  installTauriGlobalFetch,
-} from "../src/tauri-global-fetch.ts";
 import { isRememberableAppScreenUrl } from "../src/url-policy.ts";
 import {
   OFFICIAL_TAKOSUMI_ORIGIN,
@@ -274,24 +275,27 @@ test("createTauriSafeFetch enforces maxRedirections: 0 for redirect error and ma
   expect((await notModified("https://app.takosumi.com/", { redirect: "error" })).status).toBe(304);
 });
 
-test("createTauriGlobalFetch bypasses Tauri internal IPC/shell/same-origin URLs without recursion", async () => {
-  const webviewCalls: Array<{ url: string; thisIsGlobal: boolean }> = [];
+test("createTauriRoutedFetch and installTauriSafeGlobalFetch bypass Tauri internal IPC/shell/same-origin URLs without recursion", async () => {
+  const webviewCalls: Array<{ url: string }> = [];
   const tauriCalls: Array<{ url: string; maxRedirections?: number }> = [];
-  const originalFetch = (async function (
-    this: unknown,
-    input: RequestInfo | URL,
-  ): Promise<Response> {
+  const originalFetch = async (input: RequestInfo | URL): Promise<Response> => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-    webviewCalls.push({ url, thisIsGlobal: this === globalThis });
+    webviewCalls.push({ url });
     return new Response("webview", { status: 200 });
-  }) as typeof fetch;
-  const safeTauriFetch = createTauriSafeFetch(async (input, init) => {
+  };
+  const rawTauriFetch = async (
+    input: RequestInfo | URL,
+    init?: RequestInit & { maxRedirections?: number },
+  ): Promise<Response> => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     tauriCalls.push({ url, maxRedirections: init?.maxRedirections });
     return new Response("tauri", { status: 200 });
-  });
+  };
 
-  const wrapped = createTauriGlobalFetch(originalFetch, safeTauriFetch, "http://localhost:1450");
+  const wrapped = createTauriRoutedFetch(rawTauriFetch, {
+    nativeFetch: originalFetch,
+    baseHref: "http://localhost:1450/",
+  });
   const internalInputs: Array<RequestInfo | URL> = [
     "ipc://localhost/plugin:http%7Cfetch",
     "http://ipc.localhost/plugin:http%7Cfetch",
@@ -312,7 +316,6 @@ test("createTauriGlobalFetch bypasses Tauri internal IPC/shell/same-origin URLs 
     expect(await res.text()).toBe("webview");
   }
   expect(webviewCalls).toHaveLength(internalInputs.length);
-  expect(webviewCalls.every((entry) => entry.thisIsGlobal)).toBe(true);
   expect(tauriCalls).toHaveLength(0);
 
   // External HTTP/HTTPS requests go through createTauriSafeFetch with redirect protection.
@@ -325,26 +328,33 @@ test("createTauriGlobalFetch bypasses Tauri internal IPC/shell/same-origin URLs 
   ]);
 
   // Relative URLs on custom tauri://localhost origin stay on WebView fetch, while external HTTPS uses tauriFetch.
-  const tauriSchemeFetch = createTauriGlobalFetch(
-    originalFetch,
-    safeTauriFetch,
-    "tauri://localhost",
-  );
+  const tauriSchemeFetch = createTauriRoutedFetch(rawTauriFetch, {
+    nativeFetch: originalFetch,
+    baseHref: "tauri://localhost/",
+  });
   expect(await (await tauriSchemeFetch("/assets/main.js")).text()).toBe("webview");
   expect(await (await tauriSchemeFetch("https://app.takosumi.com/api/health")).text()).toBe("tauri");
 
-  // Re-installing never nests wrappers around an already-wrapped globalThis.fetch.
+  // Re-installing never nests wrappers around an already-wrapped globalThis.fetch, preserves globalThis binding, and restores cleanly.
   const savedFetch = globalThis.fetch;
   let originalCount = 0;
+  let boundToGlobal = false;
   try {
-    globalThis.fetch = (async () => {
+    const baseFetch = (async function (this: unknown) {
       originalCount += 1;
+      boundToGlobal = this === globalThis;
       return new Response("base", { status: 200 });
     }) as unknown as typeof fetch;
-    installTauriGlobalFetch(safeTauriFetch, "tauri://localhost");
-    installTauriGlobalFetch(safeTauriFetch, "tauri://localhost");
+    globalThis.fetch = baseFetch;
+    const first = installTauriSafeGlobalFetch(rawTauriFetch, { baseHref: "tauri://localhost/" });
+    const second = installTauriSafeGlobalFetch(rawTauriFetch, { baseHref: "tauri://localhost/" });
+    expect(second.fetch).toBe(first.fetch);
     expect(await (await globalThis.fetch("ipc://localhost/plugin:http%7Cfetch")).text()).toBe("base");
     expect(originalCount).toBe(1);
+    expect(boundToGlobal).toBe(true);
+    expect(await (await globalThis.fetch("https://app.takosumi.com/api/health", { redirect: "error" })).text()).toBe("tauri");
+    second.restore();
+    expect(globalThis.fetch).toBe(baseFetch);
   } finally {
     globalThis.fetch = savedFetch;
   }

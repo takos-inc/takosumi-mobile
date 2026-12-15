@@ -37,7 +37,7 @@ dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     // FCM registration tokens (`getToken`, `onNewToken`): the relay sends
     // `message.token` with FCM HTTP v1. The same BoM the product apps use.
-    implementation(platform("com.google.firebase:firebase-bom:34.15.0"))
+    implementation(platform("com.google.firebase:firebase-bom:34.19.0"))
     implementation("com.google.firebase:firebase-messaging")
     testImplementation("junit:junit:4.13.2")
     // The real org.json for DeclarativePush on the JVM (android.jar only has
