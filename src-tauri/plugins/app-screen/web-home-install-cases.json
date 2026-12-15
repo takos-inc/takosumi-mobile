@@ -1,5 +1,5 @@
 {
-  "description": "Shared /install handoff URL validation rules for WebHome opens (resume must be false), aligned with @takosjp/mobile-kit@310285d4. Tested in Rust (models.rs), Swift (AppScreenPolicy.swift), Kotlin (AppScreenLaunch.kt), and TypeScript (tests/web-home-install-handoff.test.ts).",
+  "description": "Shared /install handoff URL validation rules for WebHome opens (resume must be false), aligned with @takosjp/mobile-kit@b9d82f8e. Tested in Rust (models.rs), Swift (AppScreenPolicy.swift), Kotlin (AppScreenLaunch.kt), and TypeScript (tests/web-home-install-handoff.test.ts).",
   "cases": [
     {
       "url": "https://app.takosumi.com/install?source=git%3A%3Ahttps%3A%2F%2Fgithub.com%2Ftakos-inc%2Fyurucommu.git",

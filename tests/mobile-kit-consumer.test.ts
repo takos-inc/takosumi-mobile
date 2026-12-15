@@ -6,7 +6,7 @@ import ts from "typescript";
 import {
   createMobileClientController,
   createTauriMobileDefaultProductBridge,
-  createTauriSafeFetch,
+  installTauriSafeGlobalFetch,
   loadMobileAccounts,
   mobileAccountSessionStorageKey,
   saveMobileAccountSession,
@@ -16,7 +16,6 @@ import {
 } from "@takosjp/mobile-kit";
 import { productAdapter } from "../src/product.ts";
 import { createPushManager, RELAY_DEVICE_STORAGE_KEY } from "../src/push-manager.ts";
-import { installTauriGlobalFetch } from "../src/tauri-global-fetch.ts";
 import { withAccountRemovalHook } from "../src/push-account-hook.ts";
 import { createFakeInstance, createFakeNative, createPushWorld, memorySecureStore, memoryStore, RELAY_ORIGIN } from "./support/push-world.ts";
 
@@ -140,7 +139,7 @@ test("the product bridge and same controller recover rejected initialization onl
     const vaultStore = { get: async () => null, insert: noCall, remove: noCall };
     const ports = {
       isUnsupportedTauriDesktop: () => false, detectTauriRuntime: () => true,
-      createTauriSafeFetch, installTauriGlobalFetch,
+      installTauriSafeGlobalFetch,
       tauriFetch: async () => { throw new Error("unexpected fixture network"); }, openUrl: noCall,
       createTauriMobileDefaultProductBridge: (options: Parameters<typeof createTauriMobileDefaultProductBridge>[0]) =>
         createTauriMobileDefaultProductBridge({ ...options, isTauriRuntime: () => true }),
@@ -197,7 +196,7 @@ test("device-credential unlock works on passcode-only devices while still blocki
       const noCall = async () => {};
       const ports = {
         isUnsupportedTauriDesktop: () => false, detectTauriRuntime: () => true,
-        createTauriSafeFetch, installTauriGlobalFetch,
+        installTauriSafeGlobalFetch,
         tauriFetch: async () => { throw new Error("unexpected network"); }, openUrl: noCall,
         createTauriMobileDefaultProductBridge: (options: Parameters<typeof createTauriMobileDefaultProductBridge>[0]) =>
           createTauriMobileDefaultProductBridge({ ...options, isTauriRuntime: () => true }),
