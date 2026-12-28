@@ -27,7 +27,7 @@ import resumeRules from "../src-tauri/plugins/app-screen/resume-url-cases.json";
  *   `*.localhost`) are refused in every frame, so a page cannot drive the
  *   shell (for example a forged OIDC callback).
  * - URLs with user info (`https://bank.example@evil.example`) are refused in
- *   the main frame.
+ *   every frame.
  */
 
 export type AppScreenNavigationDecision =
@@ -143,8 +143,18 @@ export function decideAppScreenNavigation(
     if (!SUBFRAME_WEB_SCHEMES.has(scheme)) {
       return { kind: "block", reason: "subframe-scheme" };
     }
-    if (web && context.screen && isTakosumiPageOutsideSignIn(url, context.screen)) {
-      return { kind: "block", reason: "takosumi-page" };
+    if (web) {
+      if (url.username || url.password || hasRawUserInfo(rawUrl)) {
+        return { kind: "block", reason: "user-info" };
+      }
+      if (context.screen) {
+        if (url.origin === "null" || !url.hostname) {
+          return { kind: "block", reason: "invalid-url" };
+        }
+        if (isTakosumiPageOutsideSignIn(url, context.screen)) {
+          return { kind: "block", reason: "takosumi-page" };
+        }
+      }
     }
     return { kind: "in-app" };
   }
@@ -176,10 +186,16 @@ export function decideAppScreenNavigation(
   }
   if (scheme === "intent") {
     // Android `intent:` URIs name their real scheme in the fragment; judge that.
-    const target = intentTargetScheme(rawUrl);
-    if (target === SHELL_SCHEME) return { kind: "block", reason: "shell-scheme" };
-    if (target !== undefined && LOCAL_CONTENT_SCHEMES.has(target)) {
+    const parsed = parseIntentTarget(rawUrl);
+    if (parsed.scheme === SHELL_SCHEME) return { kind: "block", reason: "shell-scheme" };
+    if (
+      parsed.scheme !== undefined &&
+      (LOCAL_CONTENT_SCHEMES.has(parsed.scheme) || parsed.scheme === "intent")
+    ) {
       return { kind: "block", reason: "local-content" };
+    }
+    if (!parsed.valid || parsed.scheme === undefined) {
+      return { kind: "block", reason: "invalid-url" };
     }
   }
   if (scheme === "http") {
@@ -218,23 +234,82 @@ function hasRawUserInfo(rawUrl: string): boolean {
   return /^[a-z][a-z0-9+.-]*:\/\/[^/?#\\]*@/iu.test(rawUrl.trim());
 }
 
+const URI_SCHEME_PATTERN = /^[a-z][a-z0-9+.-]*$/u;
+
+interface ParsedIntentTarget {
+  readonly valid: boolean;
+  readonly scheme?: string;
+}
+
+function percentDecodeStrict(raw: string): string | undefined {
+  if (!raw.includes("%")) return raw;
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return undefined;
+  }
+}
+
+function parseIntentTarget(rawUrl: string): ParsedIntentTarget {
+  const trimmed = rawUrl.trim();
+  // Like Intent.parseUri: the parameters follow the last '#'.
+  const hash = trimmed.lastIndexOf("#");
+  if (hash < 0 || !trimmed.startsWith("Intent;", hash + 1)) {
+    return { valid: false };
+  }
+  let sawEnd = false;
+  let inSelector = false;
+  let namedScheme: string | undefined;
+  let schemeCount = 0;
+  let ambiguousSchemeKey = false;
+  let invalidSchemeValue = false;
+  for (const part of trimmed.slice(hash + "#Intent;".length).split(";")) {
+    if (part.startsWith("end")) {
+      sawEnd = true;
+      break;
+    }
+    if (part === "SEL") {
+      inSelector = true;
+      continue;
+    }
+    if (inSelector) continue;
+    if (part.startsWith("scheme=")) {
+      schemeCount += 1;
+      const decoded = percentDecodeStrict(part.slice("scheme=".length));
+      const lower = decoded?.toLowerCase();
+      if (lower === undefined || !URI_SCHEME_PATTERN.test(lower)) {
+        invalidSchemeValue = true;
+      } else {
+        namedScheme = lower;
+      }
+    } else if (part.toLowerCase().startsWith("scheme=")) {
+      ambiguousSchemeKey = true;
+    }
+  }
+  if (!sawEnd) return { valid: false };
+  if (schemeCount > 0) {
+    return {
+      valid: !invalidSchemeValue && !ambiguousSchemeKey && schemeCount === 1,
+      scheme: invalidSchemeValue ? undefined : namedScheme,
+    };
+  }
+  // Without scheme=, `intent:x://...` opens the data part's own scheme.
+  const colon = trimmed.indexOf(":");
+  if (colon < 0 || colon >= hash) return { valid: false };
+  const data = trimmed.slice(colon + 1, hash);
+  const scheme = /^([a-z][a-z0-9+.-]*):/iu.exec(data)?.[1]?.toLowerCase();
+  return {
+    valid: !ambiguousSchemeKey && scheme !== undefined,
+    scheme,
+  };
+}
+
 /**
  * The `scheme=` of an `intent://...#Intent;scheme=x;end` URI, lowercased.
  * Android turns the URI into a VIEW intent for `x://...`.
  */
 export function intentTargetScheme(rawUrl: string): string | undefined {
-  // Like Intent.parseUri: the parameters follow the last '#'.
-  const hash = rawUrl.lastIndexOf("#");
-  if (hash < 0 || !rawUrl.startsWith("Intent;", hash + 1)) return undefined;
-  for (const part of rawUrl.slice(hash + "#Intent;".length).split(";")) {
-    if (part.toLowerCase().startsWith("scheme=")) {
-      return part.slice("scheme=".length).trim().toLowerCase();
-    }
-  }
-  // Without scheme=, `intent:x://...` opens the data part's own scheme.
-  const data = rawUrl.slice(rawUrl.indexOf(":") + 1, hash);
-  const scheme = /^([a-z][a-z0-9+.-]*):/iu.exec(data)?.[1];
-  return scheme?.toLowerCase();
+  return parseIntentTarget(rawUrl).scheme;
 }
 
 /** True when the URL may be opened as the first page of an app screen. */

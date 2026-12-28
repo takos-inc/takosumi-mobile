@@ -280,4 +280,95 @@ class AppScreenPolicyTest {
         assertEquals(false, AppScreenPolicy.isInScreen("https://takosumi.example/apps", origins))
         assertEquals(false, AppScreenPolicy.isInScreen("http://app.example/", origins))
     }
+
+    @Test
+    fun externalIntentValidationBlocksParserDifferentialsAndLocalContentSchemes() {
+        val ownPackage = "com.takosumi"
+        assertEquals("content", AppScreenPolicy.intentTargetScheme("intent://x#Intent;scheme=https;scheme=content;end"))
+        assertEquals("javascript", AppScreenPolicy.intentTargetScheme("intent://x#Intent;SCHEME=https;scheme=javascript;end"))
+        assertEquals("file", AppScreenPolicy.intentTargetScheme("intent://data/data/com.takosumi/files#Intent;scheme=%66ile;end"))
+        assertEquals("file", AppScreenPolicy.intentTargetScheme("intent:file:///data/data/com.takosumi/files#Intent;end;scheme=https;end"))
+        assertEquals("file", AppScreenPolicy.intentTargetScheme("intent:file:///data/data/com.takosumi/files#Intent;SEL;scheme=https;end"))
+        assertEquals("zxing", AppScreenPolicy.intentTargetScheme("intent://scan/#Intent;scheme=%7Axing;end"))
+
+        val sinkBlockedPayloads = listOf(
+            "intent://x#Intent;scheme=https;scheme=content;end",
+            "intent://x#Intent;scheme=https;scheme=javascript;end",
+            "intent://data/data/com.takosumi/files#Intent;scheme=%66ile;end",
+            "intent:file:///data/data/com.takosumi/files#Intent;end;scheme=https;end",
+            "intent:file:///data/data/com.takosumi/files#Intent;SEL;scheme=https;end",
+            "intent://oauth/callback?code=forged#Intent;scheme=%74akosumi;end",
+            "intent://scan/#Intent;end",
+            "intent://x#Intent;scheme=intent;end",
+            "intent://x#Intent;scheme=https;package=$ownPackage;end",
+            "intent://tauri.localhost/#Intent;scheme=https;end",
+        )
+        for (payload in sinkBlockedPayloads) {
+            assertEquals(payload, null, AppScreenPolicy.parseExternalIntent(payload, ownPackage))
+            val parsedByAndroid = Intent.parseUri(payload, Intent.URI_INTENT_SCHEME)
+            assertEquals(
+                "Authoritative sink must reject $payload",
+                null,
+                AppScreenPolicy.validateExternalIntent(parsedByAndroid, ownPackage),
+            )
+        }
+        // Ambiguous duplicate/case-variant/malformed intent URIs fail closed before parsing too.
+        for (malformed in listOf(
+            "intent://x#Intent;scheme=file;scheme=https;end",
+            "intent://x#Intent;SCHEME=https;scheme=javascript;end",
+            "intent://x#Intent;SCHEME=https;end",
+            "intent://x#Intent;scheme=%ZZ;end",
+            "intent://x#Intent;scheme=https",
+        )) {
+            assertEquals(malformed, NavigationKind.BLOCK, AppScreenPolicy.decide(malformed, mainFrame = true).kind)
+            assertEquals(malformed, null, AppScreenPolicy.parseExternalIntent(malformed, ownPackage))
+        }
+
+        // Positive controls still resolve and receive browser-safe sanitization.
+        val zxing = AppScreenPolicy.parseExternalIntent("intent://scan/#Intent;scheme=zxing;end", ownPackage)
+        assertTrue(zxing != null)
+        assertEquals("zxing", zxing!!.scheme)
+        assertTrue(zxing.hasCategory(Intent.CATEGORY_BROWSABLE))
+        assertEquals(null, zxing.component)
+        assertEquals(null, zxing.selector)
+        assertEquals(null, zxing.clipData)
+
+        val percentEncodedZxing = AppScreenPolicy.parseExternalIntent("intent://scan/#Intent;scheme=%7Axing;end", ownPackage)
+        assertTrue(percentEncodedZxing != null)
+        assertEquals("zxing", percentEncodedZxing!!.scheme)
+
+        val telIntent = AppScreenPolicy.parseExternalIntent("intent:tel:+81312345678#Intent;end", ownPackage)
+        assertTrue(telIntent != null)
+        assertEquals("tel", telIntent!!.scheme)
+
+        val httpIntent = AppScreenPolicy.parseExternalIntent("http://example.com/", ownPackage)
+        assertTrue(httpIntent != null)
+        assertEquals("http", httpIntent!!.scheme)
+    }
+
+    @Test
+    fun subframesFailClosedOnUserinfoAndUnparseableOrigins() {
+        val origins = ScreenOrigins("https://app.example", setOf("https://accounts.takosumi.example"))
+        for (blocked in listOf(
+            "https://x@accounts.takosumi.example/apps",
+            "https://user:pass@accounts.takosumi.example/apps",
+            "https://:@accounts.takosumi.example/api/v1/account/tokens",
+            "https://@accounts.takosumi.example/apps",
+            "http://x@accounts.takosumi.example/apps",
+            "https://x@accounts.takosumi.example/oauth/authorize?prompt=none",
+            "https://x@embed.example/widget",
+            "https://accounts.takosumi.example:99999/apps",
+        )) {
+            assertEquals(blocked, NavigationKind.BLOCK, AppScreenPolicy.decide(blocked, mainFrame = false, origins).kind)
+        }
+        // Positive controls.
+        assertEquals(
+            NavigationKind.IN_APP,
+            AppScreenPolicy.decide("https://accounts.takosumi.example/oauth/authorize?prompt=none", mainFrame = false, origins).kind,
+        )
+        assertEquals(
+            NavigationKind.IN_APP,
+            AppScreenPolicy.decide("https://embed.example/widget", mainFrame = false, origins).kind,
+        )
+    }
 }

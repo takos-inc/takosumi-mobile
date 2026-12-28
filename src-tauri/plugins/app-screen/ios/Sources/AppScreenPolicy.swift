@@ -107,6 +107,19 @@ enum AppScreenPolicy {
     static let resumeURLMaxLength = 4_096
     private static let clientLinkMaxLength = 2_048
 
+    static func isValidScheme(_ scheme: String?) -> Bool {
+        guard let scheme = scheme?.lowercased(),
+              let first = scheme.first, first.isASCII, first.isLetter else {
+            return false
+        }
+        return scheme.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "+.-".contains($0)) }
+    }
+
+    static func isBlockedScheme(_ scheme: String?) -> Bool {
+        guard let lower = scheme?.lowercased() else { return true }
+        return lower == shellScheme || localContentSchemes.contains(lower)
+    }
+
     static func decide(
         _ rawUrl: String,
         mainFrame: Bool,
@@ -123,9 +136,14 @@ enum AppScreenPolicy {
         if web, let host = url.host, isShellHost(host) { return .block }
         if !mainFrame {
             guard subframeWebSchemes.contains(scheme) else { return .block }
-            if web, let origins = origins,
-               isTakosumiPageOutsideSignIn(origin(of: trimmed), encodedPath(trimmed), origins) {
-                return .block
+            if web {
+                if hasUserInfo(url) || hasRawUserInfo(trimmed) { return .block }
+                if let origins = origins {
+                    guard let parsedOrigin = origin(of: trimmed) else { return .block }
+                    if isTakosumiPageOutsideSignIn(parsedOrigin, encodedPath(trimmed), origins) {
+                        return .block
+                    }
+                }
             }
             return .inApp
         }
@@ -140,13 +158,18 @@ enum AppScreenPolicy {
         if scheme == "about" && inScreenAbout.contains(trimmed.lowercased()) {
             return .inApp
         }
-        if scheme == shellScheme || localContentSchemes.contains(scheme) {
+        if isBlockedScheme(scheme) {
             return .block
         }
-        if scheme == "intent", let target = intentTargetScheme(trimmed),
-           target == shellScheme || localContentSchemes.contains(target) {
+        if scheme == "intent" {
             // An Android intent: URI opens the scheme named in its fragment.
-            return .block
+            let parsed = parseIntentTarget(trimmed)
+            guard parsed.valid,
+                  let target = parsed.scheme,
+                  !isBlockedScheme(target),
+                  target != "intent" else {
+                return .block
+            }
         }
         if scheme == "http" {
             if hasUserInfo(url) || hasRawUserInfo(trimmed) { return .block }
@@ -155,29 +178,111 @@ enum AppScreenPolicy {
         return .externalConfirm(insecureHttp: false)
     }
 
-    /// The `scheme=` of `intent://...#Intent;scheme=x;end`, lowercased.
-    static func intentTargetScheme(_ rawUrl: String) -> String? {
+    private struct ParsedIntentTarget {
+        let valid: Bool
+        let scheme: String?
+    }
+
+    private static func parseIntentTarget(_ rawUrl: String) -> ParsedIntentTarget {
+        let trimmed = rawUrl.trimmingCharacters(in: .whitespacesAndNewlines)
         // Like Android's Intent.parseUri: the parameters follow the last '#'.
-        guard let hash = rawUrl.lastIndex(of: "#") else { return nil }
-        let parameters = rawUrl[rawUrl.index(after: hash)...]
-        guard parameters.hasPrefix("Intent;") else { return nil }
-        for part in parameters.dropFirst("Intent;".count).split(separator: ";") {
-            if part.lowercased().hasPrefix("scheme=") {
-                return part.dropFirst("scheme=".count)
-                    .trimmingCharacters(in: .whitespaces)
-                    .lowercased()
+        guard let hash = trimmed.lastIndex(of: "#") else {
+            return ParsedIntentTarget(valid: false, scheme: nil)
+        }
+        let parameters = trimmed[trimmed.index(after: hash)...]
+        guard parameters.hasPrefix("Intent;") else {
+            return ParsedIntentTarget(valid: false, scheme: nil)
+        }
+        var sawEnd = false
+        var inSelector = false
+        var namedScheme: String?
+        var schemeCount = 0
+        var ambiguousSchemeKey = false
+        var invalidSchemeValue = false
+        for part in parameters.dropFirst("Intent;".count).split(separator: ";", omittingEmptySubsequences: false) {
+            if part.hasPrefix("end") {
+                sawEnd = true
+                break
+            }
+            if part == "SEL" {
+                inSelector = true
+                continue
+            }
+            if inSelector { continue }
+            if part.hasPrefix("scheme=") {
+                schemeCount += 1
+                let rawValue = String(part.dropFirst("scheme=".count))
+                if let decoded = percentDecodeStrict(rawValue) {
+                    let lower = decoded.lowercased()
+                    if isValidScheme(lower) {
+                        namedScheme = lower
+                    } else {
+                        invalidSchemeValue = true
+                    }
+                } else {
+                    invalidSchemeValue = true
+                }
+            } else if part.lowercased().hasPrefix("scheme=") {
+                ambiguousSchemeKey = true
             }
         }
-        // Without scheme=, `intent:x://...` opens the data part's own scheme.
-        guard let colon = rawUrl.firstIndex(of: ":"), colon < hash else { return nil }
-        let data = rawUrl[rawUrl.index(after: colon)..<hash]
-        guard let end = data.firstIndex(of: ":") else { return nil }
-        let scheme = data[data.startIndex..<end]
-        guard let first = scheme.first, first.isLetter,
-              scheme.allSatisfy({ $0.isLetter || $0.isNumber || "+.-".contains($0) }) else {
-            return nil
+        guard sawEnd else { return ParsedIntentTarget(valid: false, scheme: nil) }
+        if schemeCount > 0 {
+            return ParsedIntentTarget(
+                valid: !invalidSchemeValue && !ambiguousSchemeKey && schemeCount == 1,
+                scheme: invalidSchemeValue ? nil : namedScheme)
         }
-        return scheme.lowercased()
+        // Without scheme=, `intent:x://...` opens the data part's own scheme.
+        guard let colon = trimmed.firstIndex(of: ":"), colon < hash else {
+            return ParsedIntentTarget(valid: false, scheme: nil)
+        }
+        let data = trimmed[trimmed.index(after: colon)..<hash]
+        guard let end = data.firstIndex(of: ":") else {
+            return ParsedIntentTarget(valid: false, scheme: nil)
+        }
+        let scheme = String(data[data.startIndex..<end]).lowercased()
+        guard isValidScheme(scheme) else {
+            return ParsedIntentTarget(valid: false, scheme: nil)
+        }
+        return ParsedIntentTarget(valid: !ambiguousSchemeKey, scheme: scheme)
+    }
+
+    /// The `scheme=` of `intent://...#Intent;scheme=x;end`, lowercased.
+    static func intentTargetScheme(_ rawUrl: String) -> String? {
+        parseIntentTarget(rawUrl).scheme
+    }
+
+    private static func percentDecodeStrict(_ raw: String) -> String? {
+        if !raw.contains("%") { return raw }
+        let input = Array(raw.utf8)
+        var out: [UInt8] = []
+        out.reserveCapacity(input.count)
+        var index = 0
+        while index < input.count {
+            let byte = input[index]
+            if byte == 0x25 {
+                guard index + 2 < input.count,
+                      let hi = hexValue(input[index + 1]),
+                      let lo = hexValue(input[index + 2]) else {
+                    return nil
+                }
+                out.append((hi << 4) | lo)
+                index += 3
+            } else {
+                out.append(byte)
+                index += 1
+            }
+        }
+        return String(bytes: out, encoding: .utf8)
+    }
+
+    private static func hexValue(_ byte: UInt8) -> UInt8? {
+        switch byte {
+        case 0x30...0x39: return byte - 0x30
+        case 0x41...0x46: return byte - 0x41 + 10
+        case 0x61...0x66: return byte - 0x61 + 10
+        default: return nil
+        }
     }
 
     private static func hasUserInfo(_ url: URL) -> Bool {
