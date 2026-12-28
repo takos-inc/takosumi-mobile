@@ -252,6 +252,67 @@ test("pages cannot drive the shell or open local content", () => {
   expect(intentTargetScheme("intent://x/#frag#Intent;scheme=takosumi;end")).toBe("takosumi");
   expect(intentTargetScheme("intent:takosumi://oauth/callback#Intent;end")).toBe("takosumi");
   expect(intentTargetScheme("intent://scan/#Intent;end")).toBeUndefined();
+  // Parser differentials against Android Intent.parseUri must fail closed.
+  expect(intentTargetScheme("intent://x#Intent;scheme=https;scheme=content;end")).toBe("content");
+  expect(intentTargetScheme("intent://x#Intent;SCHEME=https;scheme=javascript;end")).toBe("javascript");
+  expect(intentTargetScheme("intent://data/data/com.takosumi/files#Intent;scheme=%66ile;end")).toBe("file");
+  expect(intentTargetScheme("intent:file:///data/data/com.takosumi/files#Intent;end;scheme=https;end")).toBe("file");
+  expect(intentTargetScheme("intent:file:///data/data/com.takosumi/files#Intent;SEL;scheme=https;end")).toBe("file");
+  expect(intentTargetScheme("intent://scan/#Intent;scheme=%7Axing;end")).toBe("zxing");
+  expect(intentTargetScheme("intent://x#Intent;scheme=%ZZ;end")).toBeUndefined();
+  expect(intentTargetScheme("intent://x#Intent;scheme=https")).toBeUndefined();
+  for (const bypass of [
+    "intent://x#Intent;scheme=https;scheme=content;end",
+    "intent://x#Intent;scheme=file;scheme=https;end",
+    "intent://x#Intent;SCHEME=https;scheme=javascript;end",
+    "intent://x#Intent;SCHEME=https;end",
+    "intent://data/data/com.takosumi/files#Intent;scheme=%66ile;end",
+    "intent://oauth/callback?code=forged#Intent;scheme=%74akosumi;end",
+    "intent://x#Intent;scheme=%ZZ;end",
+    "intent:file:///data/data/com.takosumi/files#Intent;end;scheme=https;end",
+    "intent:file:///data/data/com.takosumi/files#Intent;SEL;scheme=https;end",
+    "intent://x#Intent;scheme=intent;end",
+    "intent://x#Intent;scheme=https",
+    "intent://scan/#Intent;end",
+  ]) {
+    expect({ bypass, kind: decideAppScreenNavigation(bypass, { mainFrame: true }).kind }).toEqual({
+      bypass,
+      kind: "block",
+    });
+  }
+  expect(
+    decideAppScreenNavigation("intent://scan/#Intent;scheme=%7Axing;end", { mainFrame: true }),
+  ).toEqual({ kind: "external-confirm", reason: "other-scheme", scheme: "intent" });
+});
+
+test("subframes reject embedded userinfo and never bypass Takosumi origin restrictions", () => {
+  for (const url of [
+    "https://x@accounts.takosumi.example/apps",
+    "https://user:pass@accounts.takosumi.example/apps",
+    "https://:@accounts.takosumi.example/api/v1/account/tokens",
+    "https://@accounts.takosumi.example/apps",
+    "http://x@accounts.takosumi.example/apps",
+    "https://x@accounts.takosumi.example/oauth/authorize?prompt=none",
+    "https://x@embed.example/widget",
+  ]) {
+    expect({
+      url,
+      decision: decideAppScreenNavigation(url, { mainFrame: false, screen }),
+    }).toEqual({
+      url,
+      decision: { kind: "block", reason: "user-info" },
+    });
+  }
+  // Positive controls: sign-in subframe and third-party widget without userinfo still load.
+  expect(
+    decideAppScreenNavigation("https://accounts.takosumi.example/oauth/authorize?prompt=none", {
+      mainFrame: false,
+      screen,
+    }),
+  ).toEqual({ kind: "in-app" });
+  expect(
+    decideAppScreenNavigation("https://embed.example/widget", { mainFrame: false, screen }),
+  ).toEqual({ kind: "in-app" });
 });
 
 test("subframes never reach the OS", () => {

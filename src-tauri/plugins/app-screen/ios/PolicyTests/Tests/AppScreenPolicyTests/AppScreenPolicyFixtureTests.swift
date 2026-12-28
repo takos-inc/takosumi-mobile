@@ -261,4 +261,59 @@ final class AppScreenPolicyFixtureTests: XCTestCase {
         XCTAssertTrue(AppScreenPolicy.isClientName("Yurucommu"))
         XCTAssertFalse(AppScreenPolicy.isClientName("Chat\u{202E}exe"))
     }
+
+    func testIntentParserDifferentialsAndSubframeUserinfoFailClosed() {
+        XCTAssertEqual(AppScreenPolicy.intentTargetScheme("intent://x#Intent;scheme=https;scheme=content;end"), "content")
+        XCTAssertEqual(AppScreenPolicy.intentTargetScheme("intent://x#Intent;SCHEME=https;scheme=javascript;end"), "javascript")
+        XCTAssertEqual(AppScreenPolicy.intentTargetScheme("intent://data/data/com.takosumi/files#Intent;scheme=%66ile;end"), "file")
+        XCTAssertEqual(AppScreenPolicy.intentTargetScheme("intent:file:///data/data/com.takosumi/files#Intent;end;scheme=https;end"), "file")
+        XCTAssertEqual(AppScreenPolicy.intentTargetScheme("intent:file:///data/data/com.takosumi/files#Intent;SEL;scheme=https;end"), "file")
+        XCTAssertEqual(AppScreenPolicy.intentTargetScheme("intent://scan/#Intent;scheme=%7Axing;end"), "zxing")
+        XCTAssertNil(AppScreenPolicy.intentTargetScheme("intent://x#Intent;scheme=%ZZ;end"))
+        XCTAssertNil(AppScreenPolicy.intentTargetScheme("intent://x#Intent;scheme=https"))
+
+        for bypass in [
+            "intent://x#Intent;scheme=https;scheme=content;end",
+            "intent://x#Intent;scheme=file;scheme=https;end",
+            "intent://x#Intent;SCHEME=https;scheme=javascript;end",
+            "intent://x#Intent;SCHEME=https;end",
+            "intent://data/data/com.takosumi/files#Intent;scheme=%66ile;end",
+            "intent://oauth/callback?code=forged#Intent;scheme=%74akosumi;end",
+            "intent://x#Intent;scheme=%ZZ;end",
+            "intent:file:///data/data/com.takosumi/files#Intent;end;scheme=https;end",
+            "intent:file:///data/data/com.takosumi/files#Intent;SEL;scheme=https;end",
+            "intent://x#Intent;scheme=intent;end",
+            "intent://x#Intent;scheme=https",
+            "intent://scan/#Intent;end",
+        ] {
+            XCTAssertEqual(AppScreenPolicy.decide(bypass, mainFrame: true), .block, bypass)
+        }
+        XCTAssertEqual(
+            AppScreenPolicy.decide("intent://scan/#Intent;scheme=%7Axing;end", mainFrame: true),
+            .externalConfirm(insecureHttp: false))
+
+        let origins = AppScreenOrigins(
+            appOrigin: "https://app.example",
+            accountsOrigins: ["https://accounts.takosumi.example"])
+        for blocked in [
+            "https://x@accounts.takosumi.example/apps",
+            "https://user:pass@accounts.takosumi.example/apps",
+            "https://:@accounts.takosumi.example/api/v1/account/tokens",
+            "https://@accounts.takosumi.example/apps",
+            "http://x@accounts.takosumi.example/apps",
+            "https://x@accounts.takosumi.example/oauth/authorize?prompt=none",
+            "https://x@embed.example/widget",
+            "https://accounts.takosumi.example:99999/apps",
+        ] {
+            XCTAssertEqual(AppScreenPolicy.decide(blocked, mainFrame: false, origins: origins), .block, blocked)
+        }
+        XCTAssertEqual(
+            AppScreenPolicy.decide(
+                "https://accounts.takosumi.example/oauth/authorize?prompt=none",
+                mainFrame: false, origins: origins),
+            .inApp)
+        XCTAssertEqual(
+            AppScreenPolicy.decide("https://embed.example/widget", mainFrame: false, origins: origins),
+            .inApp)
+    }
 }

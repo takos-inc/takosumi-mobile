@@ -1009,29 +1009,7 @@ class AppScreenActivity : AppCompatActivity() {
     }
 
     private fun openExternally(url: String) {
-        val intent = if (url.startsWith("intent:", ignoreCase = true)) {
-            try {
-                Intent.parseUri(url, Intent.URI_INTENT_SCHEME)
-            } catch (_: Exception) {
-                null
-            }
-        } else {
-            Intent(Intent.ACTION_VIEW, Uri.parse(url))
-        } ?: return
-        // A page must not reach Takosumi Mobile itself (forged OIDC callbacks,
-        // app-screen or connect links) through an intent: URI.
-        if (intent.scheme?.equals(SHELL_SCHEME, ignoreCase = true) == true ||
-            intent.`package` == packageName
-        ) {
-            return
-        }
-        // As browsers do: only browsable activities, no explicit target, no
-        // URI permission grants carried over from the page.
-        intent.addCategory(Intent.CATEGORY_BROWSABLE)
-        intent.component = null
-        intent.selector = null
-        intent.clipData = null
-        intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK
+        val intent = AppScreenPolicy.parseExternalIntent(url, packageName) ?: return
         val ownHandler = try {
             packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
                 .any { it.activityInfo?.packageName == packageName }
@@ -1051,6 +1029,8 @@ class AppScreenActivity : AppCompatActivity() {
                 Toast.makeText(this, "開けるアプリがありません", Toast.LENGTH_SHORT).show()
             }
         } catch (_: SecurityException) {
+            Toast.makeText(this, "開けるアプリがありません", Toast.LENGTH_SHORT).show()
+        } catch (_: RuntimeException) {
             Toast.makeText(this, "開けるアプリがありません", Toast.LENGTH_SHORT).show()
         }
     }
@@ -1494,7 +1474,6 @@ class AppScreenActivity : AppCompatActivity() {
         const val STATE_URL = "com.takosumi.appscreen.state.URL"
         const val STATE_GENERATION = "com.takosumi.appscreen.state.GENERATION"
         const val STATE_FILE_PICKER = "com.takosumi.appscreen.state.FILE_PICKER"
-        const val SHELL_SCHEME = "takosumi"
         const val PROMPT_COOLDOWN_MS = 5_000L
         const val BROWSER_VIEW_COOLDOWN_MS = 3_000L
         const val DOWNLOAD_PROMPT_COOLDOWN_MS = 3_000L
