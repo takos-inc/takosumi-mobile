@@ -6,6 +6,13 @@ import XCTest
 /// `resume-url-cases.json`, the tables `src/url-policy.ts` and
 /// `AppScreenPolicy.kt` are tested with.
 final class AppScreenPolicyFixtureTests: XCTestCase {
+    func testWebViewUserAgentMarkerIsGeneric() {
+        XCTAssertEqual(AppScreenUserAgent.appendingMarker(to: nil), "WebView")
+        XCTAssertEqual(AppScreenUserAgent.appendingMarker(to: "Custom"), "Custom WebView")
+        XCTAssertEqual(AppScreenUserAgent.appendingMarker(to: "Custom WebView"), "Custom WebView")
+        XCTAssertEqual(AppScreenUserAgent.appendingMarker(to: "Custom   "), "Custom   WebView")
+    }
+
     func testDownloadsRequireVisibleWebHomeAndNativeFrameOrigin() {
         let origin = "https://app.example"
         let blob = "blob:https://app.example/1234"

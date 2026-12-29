@@ -189,6 +189,43 @@ test("iOS app screens are plain WKWebViews with no script message handlers", asy
   }).toEqual({ freshConfiguration: true, pushPlaceholder: false });
 });
 
+test("native WebHome WebViews expose only the generic WebView display marker", async () => {
+  const android = await Bun.file(
+    new URL("plugins/app-screen/android/src/main/java/AppScreenRegistry.kt", root),
+  ).text();
+  const androidActivity = await Bun.file(
+    new URL("plugins/app-screen/android/src/main/java/AppScreenActivity.kt", root),
+  ).text();
+  const ios = await Bun.file(
+    new URL("plugins/app-screen/ios/Sources/AppScreenViewController.swift", root),
+  ).text();
+  const iosPolicy = await Bun.file(
+    new URL("plugins/app-screen/ios/Sources/AppScreenPolicy.swift", root),
+  ).text();
+  expect({
+    androidOnlyWebHome: android.includes("if (webHome) appScreenWebHomeUserAgentOverride(userAgentString)?.let { userAgentString = it }"),
+    androidPreservesWv: android.includes('Regex(";\\\\s*wv'),
+    androidPopupInherits: android.includes("webHome = opener.webHome"),
+    androidReceivesFlag: androidActivity.includes("request.webHome,"),
+    androidReuseIsGuarded: androidActivity.includes("existing.webHome != request.webHome") &&
+      androidActivity.includes("AppScreenRegistry.get(parsed.key)?.let { it.webHome != parsed.webHome }"),
+    iosWebHomeUsesDefaultAppendedUA: ios.includes("configuration.applicationNameForUserAgent = AppScreenUserAgent.appendingMarker("),
+    iosPopupInherits: ios.includes("if session.webHome {") && ios.includes("popup.webHome = session.webHome"),
+    iosReuseIsGuarded: ios.includes("existing.webHome == request.webHome"),
+    genericToken: iosPolicy.includes('static let marker = "WebView"'),
+  }).toEqual({
+    androidOnlyWebHome: true,
+    androidPreservesWv: true,
+    androidPopupInherits: true,
+    androidReceivesFlag: true,
+    androidReuseIsGuarded: true,
+    iosWebHomeUsesDefaultAppendedUA: true,
+    iosPopupInherits: true,
+    iosReuseIsGuarded: true,
+    genericToken: true,
+  });
+});
+
 test("the Rust plugin creates no Tauri webview for app screens", async () => {
   const rust = await sources(new URL("plugins/app-screen/src/", root), ".rs");
   for (const [name, source] of rust) {

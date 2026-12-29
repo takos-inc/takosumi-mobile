@@ -38,6 +38,7 @@ internal object AppScreenRegistry {
         val context: MutableContextWrapper,
         val popup: Boolean,
         val profile: String,
+        val webHome: Boolean,
         val cookies: AppScreenCookiePersistence.Owner,
     ) {
         /** URL the screen was opened with; reopening with it keeps the state. */
@@ -109,14 +110,21 @@ internal object AppScreenRegistry {
         }
     }
 
-    fun obtain(context: Context, key: String, popup: Boolean = false, profile: String = AppScreenProfiles.SHARED): Entry {
+    fun obtain(
+        context: Context,
+        key: String,
+        popup: Boolean = false,
+        profile: String = AppScreenProfiles.SHARED,
+        webHome: Boolean = false,
+    ): Entry {
         get(key)?.let {
             check(it.profile == profile) { "A live screen cannot change its browsing profile." }
+            check(it.webHome == webHome) { "A live screen cannot change its WebHome marker." }
             return it
         }
         val wrapper = MutableContextWrapper(context.applicationContext)
-        val (webView, cookies) = createWebView(wrapper, profile)
-        val entry = Entry(key, webView, wrapper, popup, profile, cookies)
+        val (webView, cookies) = createWebView(wrapper, profile, webHome)
+        val entry = Entry(key, webView, wrapper, popup, profile, webHome, cookies)
         // A webview without a client hands navigations to other apps; keep the
         // policy from the first navigation (a popup loads before its activity).
         entry.webView.webViewClient = entry.detachedClient
@@ -132,7 +140,7 @@ internal object AppScreenRegistry {
 
     fun obtainPopup(context: Context, key: String, opener: Entry): Entry {
         check(get(opener.key) === opener) { "The popup's opener is no longer live." }
-        return obtain(context, key, popup = true, profile = opener.profile).apply {
+        return obtain(context, key, popup = true, profile = opener.profile, webHome = opener.webHome).apply {
             openerKey = opener.key
             origins = opener.origins
         }
@@ -206,7 +214,11 @@ internal object AppScreenRegistry {
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun createWebView(context: MutableContextWrapper, profile: String): Pair<WebView, AppScreenCookiePersistence.Owner> {
+    private fun createWebView(
+        context: MutableContextWrapper,
+        profile: String,
+        webHome: Boolean,
+    ): Pair<WebView, AppScreenCookiePersistence.Owner> {
         val webView = WebView(context)
         try {
             AppScreenProfiles.select(webView, profile)
@@ -215,6 +227,7 @@ internal object AppScreenRegistry {
             throw error
         }
         with(webView.settings) {
+            if (webHome) appScreenWebHomeUserAgentOverride(userAgentString)?.let { userAgentString = it }
             javaScriptEnabled = true
             domStorageEnabled = true
             setSupportMultipleWindows(true)
@@ -243,3 +256,12 @@ internal object AppScreenRegistry {
         return webView to owner
     }
 }
+
+/** Adds a non-authoritative display hint only when Android's default lacks a WebView marker. */
+internal fun appScreenWebHomeUserAgentOverride(userAgent: String): String? =
+    if (Regex(";\\s*wv(?:\\s*\\)|\\s|$)", RegexOption.IGNORE_CASE).containsMatchIn(userAgent) ||
+        Regex("(?:^|\\s)WebView(?:$|\\s)", RegexOption.IGNORE_CASE).containsMatchIn(userAgent)) {
+        null
+    } else {
+        "$userAgent WebView"
+    }

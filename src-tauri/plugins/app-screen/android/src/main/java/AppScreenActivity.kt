@@ -298,9 +298,13 @@ class AppScreenActivity : AppCompatActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        cancelBlobExport()
         val parsed = AppScreenLaunch.parse(this, intent) ?: return
         if (parsed.key != request.key || parsed.popup || parsed.profile != request.profile) return
+        if (AppScreenRegistry.get(parsed.key)?.let { it.webHome != parsed.webHome } == true) {
+            showWebHomeModeConflict()
+            return
+        }
+        cancelBlobExport()
         mediaConsent.cancel()
         val keep = keepsLivePage(parsed)
         if (!keep) fileSelection.cancel()
@@ -450,6 +454,16 @@ class AppScreenActivity : AppCompatActivity() {
      */
     private fun show(target: String, keepLivePage: Boolean) {
         if (refuseWhileClearing()) return
+        val existing = AppScreenRegistry.get(request.key)
+        if (request.popup && existing == null) {
+            finish()
+            return
+        }
+        if (existing != null && !request.popup && existing.webHome != request.webHome) {
+            showWebHomeModeConflict()
+            finishAndRemoveTask()
+            return
+        }
         val generation = AppScreenProfileData.generation(this, request.profile)
         val reset = request.webHome && generation != profileGeneration
         if (reset) {
@@ -458,14 +472,15 @@ class AppScreenActivity : AppCompatActivity() {
         }
         val nextTarget = if (reset) startUrl() else target
         evicted = false
-        val existing = AppScreenRegistry.get(request.key)
-        if (request.popup && existing == null) {
-            finish()
-            return
-        }
         val homeUrl = request.webHomeRootUrl() ?: request.url
         val current = existing
-            ?: AppScreenRegistry.obtain(this, request.key, request.popup, request.profile).also {
+            ?: AppScreenRegistry.obtain(
+                this,
+                request.key,
+                request.popup,
+                request.profile,
+                request.webHome,
+            ).also {
                 it.launchUrl = homeUrl
             }
         if (!request.popup) {
@@ -488,6 +503,10 @@ class AppScreenActivity : AppCompatActivity() {
             )
         }
         updateBar(current.webView.url ?: target)
+    }
+
+    private fun showWebHomeModeConflict() {
+        Toast.makeText(this, "既存の画面と表示モードが異なるため、画面を再利用できません。いったん閉じてから開き直してください。", Toast.LENGTH_LONG).show()
     }
 
     private fun bind(current: AppScreenRegistry.Entry) {

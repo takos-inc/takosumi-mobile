@@ -1,5 +1,19 @@
 import Foundation
 
+/// UI-only WebView identity; never an authorization or purchase signal.
+enum AppScreenUserAgent {
+    static let marker = "WebView"
+
+    static func appendingMarker(to existing: String?) -> String {
+        guard let existing = existing, !existing.isEmpty else { return marker }
+        let alreadyPresent = existing.split(whereSeparator: { $0.isWhitespace })
+            .contains { $0.lowercased() == marker.lowercased() }
+        if alreadyPresent { return existing }
+        let separator = existing.last?.isWhitespace == true ? "" : " "
+        return "\(existing)\(separator)\(marker)"
+    }
+}
+
 /// Native success is separate from URL eligibility. The same transition table
 /// exercises this state, Kotlin and the desktop Rust observer.
 final class AppScreenResumeState {

@@ -943,11 +943,21 @@ final class AppScreenCoordinator {
             return
         }
         let existing = sessions[request.key]
-        guard AppScreenPolicy.isWebProfile(request.profile), existing == nil || existing?.profile == request.profile else {
+        guard AppScreenPolicy.isWebProfile(request.profile) else {
             throw NSError(domain: "com.takosumi.appscreen", code: -1,
-                          userInfo: [NSLocalizedDescriptionKey: "A live screen cannot change its browsing profile."])
+                          userInfo: [NSLocalizedDescriptionKey: "The browsing profile is invalid."])
         }
-        let configuration = try makeConfiguration(profile: request.profile)
+        if let existing = existing {
+            guard existing.profile == request.profile else {
+                throw NSError(domain: "com.takosumi.appscreen", code: -1,
+                              userInfo: [NSLocalizedDescriptionKey: "A live screen cannot change its browsing profile."])
+            }
+            guard existing.webHome == request.webHome else {
+                throw NSError(domain: "com.takosumi.appscreen", code: -1,
+                              userInfo: [NSLocalizedDescriptionKey: "A live screen cannot change its WebHome display mode."])
+            }
+        }
+        let configuration = try makeConfiguration(profile: request.profile, webHome: request.webHome)
         // A live page is kept when the app is reopened (resume) or opened with
         // its own launch URL, for the same (instance, account).
         let keep = existing != nil && existing?.webView.url != nil && existing?.scope == request.scope &&
@@ -1075,12 +1085,18 @@ final class AppScreenCoordinator {
         return session
     }
 
-    private func makeConfiguration(profile: String) throws -> WKWebViewConfiguration {
+    private func makeConfiguration(profile: String, webHome: Bool) throws -> WKWebViewConfiguration {
         guard !clearingProfiles.contains(profile) else {
             throw NSError(domain: "com.takosumi.appscreen", code: -1,
                           userInfo: [NSLocalizedDescriptionKey: "この接続先の保存データを消去しています。"])
         }
         let configuration = WKWebViewConfiguration()
+        if webHome {
+            // WebKit appends this generic display hint to its own default UA.
+            configuration.applicationNameForUserAgent = AppScreenUserAgent.appendingMarker(
+                to: configuration.applicationNameForUserAgent
+            )
+        }
         if profile == "shared" {
             configuration.websiteDataStore = WKWebsiteDataStore.default()
             configuration.processPool = processPool
@@ -1684,6 +1700,11 @@ final class AppScreenViewController: UIViewController {
 
     func presentPopup(configuration: WKWebViewConfiguration, origins: AppScreenOrigins?) -> WKWebView? {
         guard canPresent() else { return nil }
+        if session.webHome {
+            configuration.applicationNameForUserAgent = AppScreenUserAgent.appendingMarker(
+                to: configuration.applicationNameForUserAgent
+            )
+        }
         configuration.websiteDataStore = session.webView.configuration.websiteDataStore
         configuration.processPool = session.webView.configuration.processPool
         let popup = coordinator.makePopupSession(configuration: configuration, origins: origins, profile: session.profile)
