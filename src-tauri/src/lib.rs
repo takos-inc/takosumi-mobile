@@ -51,7 +51,18 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_os::init())
-        .plugin(tauri_plugin_store::Builder::new().build())
+        .plugin(tauri_plugin_store::Builder::new().build());
+    // Android plugin registration waits for the UI thread. Initialize these
+    // before Tauri creates the main WebView: registering them from setup can
+    // hold PluginStore's lock while that WebView's first navigation needs it.
+    #[cfg(mobile)]
+    let builder = builder
+        .plugin(tauri_plugin_barcode_scanner::init())
+        .plugin(tauri_plugin_biometric::init())
+        .plugin(tauri_plugin_keystore::init())
+        .plugin(tauri_plugin_app_screen::init())
+        .plugin(tauri_plugin_takosumi_push::init());
+    let builder = builder
         .setup(|app| {
             #[cfg(all(debug_assertions, target_os = "ios"))]
             bootstrap_fixture::install(app);
@@ -65,15 +76,8 @@ pub fn run() {
                 )
                 .build(),
             )?;
-            #[cfg(mobile)]
-            app.handle().plugin(tauri_plugin_barcode_scanner::init())?;
-            #[cfg(mobile)]
-            app.handle().plugin(tauri_plugin_biometric::init())?;
-            #[cfg(mobile)]
-            app.handle().plugin(tauri_plugin_keystore::init())?;
+            #[cfg(not(mobile))]
             app.handle().plugin(tauri_plugin_app_screen::init())?;
-            #[cfg(mobile)]
-            app.handle().plugin(tauri_plugin_takosumi_push::init())?;
             #[cfg(all(feature = "native-browser-process-fixture", target_os = "macos"))]
             browser_process_fixture::create_home(app).map_err(std::io::Error::other)?;
             #[cfg(all(feature = "native-web-home-fixture", target_os = "linux"))]
