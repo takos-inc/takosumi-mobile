@@ -127,6 +127,88 @@ test("a token change keeps every endpoint", async () => {
   });
 });
 
+test("delivery evidence survives an identical registration and resets when delivery identity changes", async () => {
+  const t = createTestRelay();
+  const device = await register(t);
+  const subscription = await subscribe(t, device);
+  expect((await push(t, subscription)).status).toBe(201);
+  const deliveredAt = (t.sqlite.query("SELECT delivered_at FROM devices WHERE device_id = ?1").get(device.deviceId) as {
+    delivered_at: number | null;
+  }).delivered_at;
+  expect(deliveredAt).toBe(t.clock.now);
+  const token = (t.sqlite.query("SELECT token FROM devices WHERE device_id = ?1").get(device.deviceId) as { token: string }).token;
+
+  // A retry of the same active registration is not a new identity.
+  t.clock.now += 10;
+  expect((await t.call("PUT", `/v1/devices/${device.deviceId}`, { headers: device.auth, body: { token } })).status).toBe(204);
+  expect((t.sqlite.query("SELECT delivered_at FROM devices WHERE device_id = ?1").get(device.deviceId) as {
+    delivered_at: number | null;
+  }).delivered_at).toBe(deliveredAt);
+
+  const current = await t.store.getDevice(device.deviceId);
+  if (!current) throw new Error("device disappeared during delivery evidence test");
+  expect(await t.store.invalidateDevice(current, t.clock.now + 1)).toBe(true);
+  expect((t.sqlite.query("SELECT delivered_at FROM devices WHERE device_id = ?1").get(device.deviceId) as {
+    delivered_at: number | null;
+  }).delivered_at).toBeNull();
+  const invalidated = await t.store.getDevice(device.deviceId);
+  if (!invalidated) throw new Error("invalidated device disappeared during delivery evidence test");
+  expect(await t.store.updateDeviceToken(invalidated, token, null, t.clock.now + 2)).toBe(0);
+  expect((t.sqlite.query("SELECT delivered_at FROM devices WHERE device_id = ?1").get(device.deviceId) as {
+    delivered_at: number | null;
+  }).delivered_at).toBeNull();
+
+  // A replacement token is a new identity and cannot inherit the old success.
+  t.clock.now += 20;
+  const replacement = `${FCM_TOKEN}-replacement`;
+  expect((await t.call("PUT", `/v1/devices/${device.deviceId}`, { headers: device.auth, body: { token: replacement } })).status).toBe(204);
+  expect((t.sqlite.query("SELECT delivered_at FROM devices WHERE device_id = ?1").get(device.deviceId) as {
+    delivered_at: number | null;
+  }).delivered_at).toBeNull();
+});
+
+test("changing APNs environment resets delivery evidence even when the token is unchanged", async () => {
+  const t = createTestRelay();
+  const device = await register(t, { platform: "apns", token: APNS_TOKEN, apns_environment: "production" });
+  const subscription = await subscribe(t, device);
+  expect((await push(t, subscription)).status).toBe(201);
+  expect((t.sqlite.query("SELECT delivered_at FROM devices WHERE device_id = ?1").get(device.deviceId) as {
+    delivered_at: number | null;
+  }).delivered_at).toBe(t.clock.now);
+
+  expect(
+    (
+      await t.call("PUT", `/v1/devices/${device.deviceId}`, {
+        headers: device.auth,
+        body: { token: APNS_TOKEN, apns_environment: "development" },
+      })
+    ).status,
+  ).toBe(204);
+  expect((t.sqlite.query("SELECT delivered_at FROM devices WHERE device_id = ?1").get(device.deviceId) as {
+    delivered_at: number | null;
+  }).delivered_at).toBeNull();
+});
+
+test("an in-flight delivery cannot reseed evidence after the same token is invalidated and revived", async () => {
+  const t = createTestRelay();
+  const device = await register(t);
+  const subscription = await subscribe(t, device);
+  t.fcm.during = async () => {
+    const current = await t.store.getDevice(device.deviceId);
+    if (!current) throw new Error("device disappeared during delivery test");
+    expect(await t.store.invalidateDevice(current, t.clock.now + 1)).toBe(true);
+    const invalidated = await t.store.getDevice(device.deviceId);
+    if (!invalidated) throw new Error("invalidated device disappeared during delivery test");
+    expect(await t.store.updateDeviceToken(invalidated, current.token, current.apnsEnvironment, t.clock.now + 2)).toBe(0);
+  };
+
+  expect((await push(t, subscription)).status).toBe(201);
+  expect((t.sqlite.query("SELECT invalidated_at, delivered_at FROM devices WHERE device_id = ?1").get(device.deviceId) as {
+    invalidated_at: number | null;
+    delivered_at: number | null;
+  })).toEqual({ invalidated_at: null, delivered_at: null });
+});
+
 test("a device cannot switch platform", async () => {
   const t = createTestRelay();
   const device = await register(t);
@@ -216,7 +298,11 @@ test("registering a token another device holds supersedes that device", async ()
   const token = uniqueFcmToken();
   const first = await register(t, { platform: "fcm", token });
   const oldSubscription = await subscribe(t, first);
+  expect((await push(t, oldSubscription)).status).toBe(201);
   const second = await register(t, { platform: "fcm", token });
+  expect((t.sqlite.query("SELECT delivered_at FROM devices WHERE device_id = ?1").get(first.deviceId) as {
+    delivered_at: number | null;
+  }).delivered_at).toBeNull();
   const newSubscription = await subscribe(t, second);
 
   expect((await push(t, oldSubscription)).status).toBe(410);

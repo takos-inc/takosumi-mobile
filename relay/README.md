@@ -49,9 +49,12 @@ what the repository already has; `relay/tsconfig.json` checks it, and
   device's subscriptions; push tokens are not public.
 - **Activity.** Every authenticated call (token update, subscription changes)
   refreshes the device's `seen_at`, and so does a successful delivery (written
-  at most once a day, with `delivered_at`). Devices with neither for 180 days
-  are deleted by the daily cron, and their endpoints answer 404. Takosumi
-  Mobile should still `PUT` its token on launch and whenever it changes.
+  at most once a day, with `delivered_at`). Repeating the same active token
+  registration keeps valid delivery evidence; changing token/APNs environment,
+  invalidating, or reviving a device clears it. In-flight results only update
+  the registration generation they started against. Devices with neither for
+  180 days are deleted by the daily cron, and their endpoints answer 404.
+  Takosumi Mobile should still `PUT` its token on launch and whenever it changes.
 - Token formats: APNs exactly 64 hex characters; FCM at most 1,024 characters
   of `[A-Za-z0-9_:-]`.
 - Limits: 30 registrations per hour per client (an IPv4 address, or an IPv6

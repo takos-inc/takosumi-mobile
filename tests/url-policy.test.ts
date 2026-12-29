@@ -184,11 +184,14 @@ test("the Takosumi origins are the https issuer and the instance itself", () => 
 });
 
 test("resume never keeps a credential Takosumi itself would refuse", async () => {
-  // Every name Takosumi's hasCredentialQueryParams refuses is refused here too.
-  const contract = await Bun.file(
-    new URL("../../takosumi/contract/interface-display.ts", import.meta.url),
-  ).text();
-  const block = /const CREDENTIAL_QUERY_NAMES = new Set\(\[([\s\S]*?)\]\)/u.exec(contract)?.[1];
+  // The CI-pinned contract defines the policy inline. Current Takosumi
+  // imports it from a smaller module shared with public entrypoints.
+  const display = new URL("../../takosumi/contract/interface-display.ts", import.meta.url);
+  const source = await Bun.file(display).text();
+  const contract = source.includes('from "./credential-query.ts"')
+    ? await Bun.file(new URL("./credential-query.ts", display)).text()
+    : source;
+  const block = /const CREDENTIAL_QUERY_NAMES[\s\S]*?new Set\(\[([\s\S]*?)\]\)/u.exec(contract)?.[1];
   expect(block).toBeDefined();
   const serverNames = [...block!.matchAll(/"([a-z0-9]+)"/gu)].map((match) => match[1]!);
   expect(serverNames.length).toBeGreaterThan(20);

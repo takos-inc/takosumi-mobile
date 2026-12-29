@@ -226,7 +226,7 @@ export async function handlePush(
     case "delivered":
       // At most one write a day: the device is in use, and has been delivered to.
       if (target.device.deliveredAt === null || now - target.device.deliveredAt >= DAY) {
-        await context.store.recordDelivery(target.device.deviceId, now);
+        await context.store.recordDelivery(target.device, now);
       }
       context.log.info("push_delivered", { ...fields, bytes: body.length, urgency, ttl });
       return new Response(null, {
@@ -251,7 +251,7 @@ export async function handlePush(
         });
         return problem(502, "delivery_failed", "the platform push service rejected too many devices; not invalidating");
       }
-      if (await context.store.invalidateDevice(target.device.deviceId, sentToken, now)) {
+      if (await context.store.invalidateDevice(target.device, now)) {
         context.log.info("push_device_invalid", { ...fields, reason: outcome.reason, evidence: outcome.evidence });
         return gone();
       }

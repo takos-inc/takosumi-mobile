@@ -11,6 +11,7 @@ export interface DeviceRecord {
   apnsEnvironment: ApnsEnvironment | null;
   invalidatedAt: number | null;
   createdAt: number;
+  /** Monotonic registration generation, advanced when identity or eligibility changes. */
   updatedAt: number;
   seenAt: number;
   /** When a push to the device last succeeded (written at most daily), or null. */
@@ -63,7 +64,7 @@ const DEVICE_COLUMNS =
 
 // Marks every other active device holding the token as superseded.
 const SUPERSEDE =
-  "UPDATE devices SET invalidated_at = ?3, updated_at = ?3 WHERE platform = ?1 AND token = ?2 AND invalidated_at IS NULL AND device_id != ?4 RETURNING device_id";
+  "UPDATE devices SET invalidated_at = ?3, updated_at = MAX(?3, updated_at + 1), delivered_at = NULL WHERE platform = ?1 AND token = ?2 AND invalidated_at IS NULL AND device_id != ?4 RETURNING device_id";
 
 /** D1-backed storage for devices and subscriptions. Times are Unix seconds. */
 export class RelayStore {
@@ -121,10 +122,15 @@ export class RelayStore {
    * Records a successful delivery: the device is in use. Callers write this at
    * most once a day per device.
    */
-  async recordDelivery(deviceId: string, now: number) {
+  async recordDelivery(
+    device: Pick<DeviceRecord, "deviceId" | "platform" | "token" | "apnsEnvironment" | "updatedAt">,
+    now: number,
+  ) {
     await this.db
-      .prepare("UPDATE devices SET delivered_at = ?2, seen_at = MAX(seen_at, ?2) WHERE device_id = ?1")
-      .bind(deviceId, now)
+      .prepare(
+        "UPDATE devices SET delivered_at = ?6, seen_at = MAX(seen_at, ?6) WHERE device_id = ?1 AND platform = ?2 AND token = ?3 AND apns_environment IS ?4 AND invalidated_at IS NULL AND updated_at = ?5",
+      )
+      .bind(device.deviceId, device.platform, device.token, device.apnsEnvironment, device.updatedAt, now)
       .run();
   }
 
@@ -148,7 +154,7 @@ export class RelayStore {
       this.db.prepare(SUPERSEDE).bind(device.platform, token, now, device.deviceId),
       this.db
         .prepare(
-          "UPDATE devices SET token = ?2, apns_environment = ?3, invalidated_at = NULL, updated_at = ?4, seen_at = ?4 WHERE device_id = ?1",
+          "UPDATE devices SET token = ?2, apns_environment = ?3, invalidated_at = NULL, updated_at = CASE WHEN token != ?2 OR apns_environment IS NOT ?3 OR invalidated_at IS NOT NULL THEN MAX(?4, updated_at + 1) ELSE updated_at END, delivered_at = CASE WHEN token != ?2 OR apns_environment IS NOT ?3 OR invalidated_at IS NOT NULL THEN NULL ELSE delivered_at END, seen_at = ?4 WHERE device_id = ?1",
         )
         .bind(device.deviceId, token, apnsEnvironment, now),
     ]);
@@ -160,12 +166,15 @@ export class RelayStore {
    * APNs/FCM rejected. Returns false when nothing changed: the device replaced
    * its token meanwhile, was already invalid, or is gone.
    */
-  async invalidateDevice(deviceId: string, token: string, now: number): Promise<boolean> {
+  async invalidateDevice(
+    device: Pick<DeviceRecord, "deviceId" | "platform" | "token" | "apnsEnvironment" | "updatedAt">,
+    now: number,
+  ): Promise<boolean> {
     const row = await this.db
       .prepare(
-        "UPDATE devices SET invalidated_at = ?3, updated_at = ?3 WHERE device_id = ?1 AND token = ?2 AND invalidated_at IS NULL RETURNING device_id",
+        "UPDATE devices SET invalidated_at = ?6, updated_at = MAX(?6, updated_at + 1), delivered_at = NULL WHERE device_id = ?1 AND platform = ?2 AND token = ?3 AND apns_environment IS ?4 AND updated_at = ?5 AND invalidated_at IS NULL RETURNING device_id",
       )
-      .bind(deviceId, token, now)
+      .bind(device.deviceId, device.platform, device.token, device.apnsEnvironment, device.updatedAt, now)
       .first<{ device_id: string }>();
     return row !== null;
   }
