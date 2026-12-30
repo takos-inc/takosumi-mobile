@@ -3,7 +3,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, verify/android/task0150-mobile]
 
 permissions:
   contents: read
@@ -190,6 +190,7 @@ jobs:
   # the plain JVM, with the RFC 8291 Appendix A vector and the shared
   # web-push-cases.json), and the plugins' Rust tests.
   native-plugins:
+    if: ${{ github.ref != 'refs/heads/verify/android/task0150-mobile' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -504,6 +505,7 @@ jobs:
           retention-days: 14
 
   android-download-candidate:
+    if: ${{ github.ref != 'refs/heads/verify/android/task0150-mobile' }}
     # Independent Java-only engine experiment. Its SDK/Gradle/dependency graph
     # must not upgrade the product's API36/AGP8/Kotlin build.
     needs: quality
@@ -732,7 +734,7 @@ jobs:
   # the standalone download case keeps its Intel host in the desktop job.
   ios-whole-app:
     needs: quality
-    if: ${{ !cancelled() && needs.quality.result == 'success' }}
+    if: ${{ github.ref != 'refs/heads/verify/android/task0150-mobile' && !cancelled() && needs.quality.result == 'success' }}
     runs-on: macos-26
     timeout-minutes: 60
     steps:
@@ -802,7 +804,7 @@ jobs:
     needs: quality
     # Collect independent OS evidence after Quality without waiting for native
     # checks. A failed native job remains red.
-    if: ${{ !cancelled() && needs.quality.result == 'success' }}
+    if: ${{ github.ref != 'refs/heads/verify/android/task0150-mobile' && !cancelled() && needs.quality.result == 'success' }}
     strategy:
       fail-fast: false
       max-parallel: 3
@@ -1074,6 +1076,7 @@ jobs:
   # App UI) in the app-screen plugin's Windows tests. The standalone candidate
   # is Linux only and is not built. Independent of the other jobs.
   cef-windows:
+    if: ${{ github.ref != 'refs/heads/verify/android/task0150-mobile' }}
     runs-on: windows-latest
     timeout-minutes: 90
     env:
@@ -1346,6 +1349,7 @@ jobs:
   # this run. Real sites run on Windows only in the manual evidence workflow
   # windows-real-sites.yml (W4), never here. Independent of the other jobs.
   cef-windows-app:
+    if: ${{ github.ref != 'refs/heads/verify/android/task0150-mobile' }}
     runs-on: windows-latest
     timeout-minutes: 120
     env:
@@ -1612,6 +1616,7 @@ jobs:
   # binary is uploaded: logs, reports, stage manifests and the case only.
   # Independent of the other jobs.
   cef-windows-package:
+    if: ${{ github.ref != 'refs/heads/verify/android/task0150-mobile' }}
     runs-on: windows-latest
     timeout-minutes: 150
     env:
@@ -2010,6 +2015,7 @@ jobs:
   # Unsigned (the Rust linker's ad-hoc signatures only); only text evidence
   # is uploaded. Independent of the other jobs.
   cef-macos:
+    if: ${{ github.ref != 'refs/heads/verify/android/task0150-mobile' }}
     runs-on: macos-latest
     # M1/M2, two M3 site flows and two packaged M4 site flows run serially.
     timeout-minutes: 100
