@@ -758,6 +758,50 @@ os.open(sys.argv[3],os.O_RDONLY)
                 output.write(event("cef-shutdown-return"))
             self.assertFalse(sampler.shutdown_pending(log, identity))
 
+    def test_shutdown_watch_keeps_begin_across_large_helper_log_and_matches_transition(self):
+        identity = {"pid": 12, "start": 101}
+        def event(kind, pid=12, start=101):
+            # Match the browser/helper's fixed-shape lifecycle stderr line.
+            return (sampler.PREFIX + json.dumps({"event": kind, "pid": pid, "start": start,
+                    "parent": 11 if pid == 12 else 12, "group": 11, "unixMicros": 1767084200000000,
+                    "role": "browser" if pid == 12 else "renderer", "utility": "none", "code": None}) + "\n")
+        log = self.root / "browser.log"
+        log.write_text("CEF log header\n" + event("cef-shutdown-begin", start=100)
+                       + sampler.PREFIX + "{broken\n")
+        cursor = sampler.ShutdownLogCursor(log, identity)
+        self.assertFalse(cursor.poll())
+        begin = event("cef-shutdown-begin")
+        with log.open("a") as output:
+            output.write(begin[:60])
+        self.assertFalse(cursor.poll())  # A partial diagnostic line is not an event.
+        with log.open("a") as output:
+            output.write(begin[60:])
+        self.assertTrue(cursor.poll())
+        with log.open("a") as output:
+            output.write(event("cef-shutdown-arm-ok"))
+            for index in range(120):
+                output.write(event("helper-enter", pid=1000 + index, start=200 + index))
+            output.write(event("cef-shutdown-return", start=100))
+            output.write(sampler.PREFIX + "[]\n")
+        self.assertGreater(log.stat().st_size, 16384)
+        self.assertTrue(cursor.poll())  # Helper churn and an old birth cannot clear it.
+        self.assertTrue(sampler.shutdown_pending(log, identity))
+        with log.open("a") as output:
+            output.write(event("cef-shutdown-return"))
+        self.assertFalse(cursor.poll())
+        # Replacement starts a new timeline, even when its bytes are longer.
+        replacement = self.root / "replacement.log"
+        replacement.write_text(event("cef-shutdown-begin") + "CEF continuation\n" * 3000)
+        os.replace(replacement, log)
+        self.assertTrue(cursor.poll())
+        # A truncated log cannot inherit the prior process timeline. A
+        # lifecycle-shaped suffix on a very long log line is still log text.
+        log.write_text("x" * 4096 + begin)
+        self.assertFalse(cursor.poll())
+        with log.open("a") as output:
+            output.write(begin)
+        self.assertTrue(cursor.poll())
+
     def test_stack_sample_refuses_changed_identity_before_or_after_sampling(self):
         child = {"pid": 12, "parent": 11, "start": 101}
         parent = {"pid": 11, "parent": 10, "start": 100}

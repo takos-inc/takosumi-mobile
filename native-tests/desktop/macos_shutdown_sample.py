@@ -31,29 +31,73 @@ class DiagnosticRetirementError(RuntimeError):
         self.receipt = receipt
 
 
+class ShutdownLogCursor:
+    """Track this browser's shutdown transitions without losing a begin to log churn.
+
+    The watcher starts before the quit request. Read each completed line once,
+    keeping only a bounded line and the current PID/birth's pending bit. A
+    growing helper log must not evict `cef-shutdown-begin` before the two-second
+    sampling threshold. A replaced or truncated log starts a fresh timeline.
+    """
+
+    def __init__(self, path, identity):
+        self.path = path
+        self.identity = identity
+        self.file_id = None
+        self.offset = 0
+        self.pending = False
+        self.discarding = False
+
+    def poll(self):
+        with self.path.open("rb") as stream:
+            stat = os.fstat(stream.fileno())
+            file_id = (stat.st_dev, stat.st_ino)
+            if self.file_id != file_id or stat.st_size < self.offset:
+                self.file_id = file_id
+                self.offset = 0
+                self.pending = False
+                self.discarding = False
+            stream.seek(self.offset)
+            # A helper may append continuously. Give each PID a turn, and
+            # leave any newly appended bytes for the next poll.
+            while stream.tell() < stat.st_size:
+                start = stream.tell()
+                line = stream.readline(min(4096, stat.st_size - start))
+                if not line:
+                    break
+                if self.discarding:
+                    self.discarding = not line.endswith(b"\n")
+                    continue
+                if not line.endswith(b"\n"):
+                    if len(line) < 4096:
+                        # A writer may still be finishing this line.
+                        stream.seek(start)
+                        break
+                    # Skip an oversized line in bounded pieces. None of the
+                    # fixed-shape lifecycle records can be this long.
+                    self.discarding = True
+                    continue
+                if not line.startswith(PREFIX.encode()):
+                    continue
+                try:
+                    event = json.loads(line[len(PREFIX):])
+                except ValueError:
+                    continue
+                if not isinstance(event, dict):
+                    continue
+                if event.get("pid") != self.identity["pid"] or event.get("start") != self.identity["start"]:
+                    continue
+                if event.get("event") == "cef-shutdown-begin":
+                    self.pending = True
+                elif event.get("event") == "cef-shutdown-return":
+                    self.pending = False
+            self.offset = stream.tell()
+        return self.pending
+
+
 def shutdown_pending(path, identity):
-    """Only the current PID/birth's bounded lifecycle tail; old launches do not count."""
-    with path.open("rb") as stream:
-        stream.seek(0, 2)
-        stream.seek(max(0, stream.tell() - 16384))
-        lines = stream.read(16384).decode("utf-8", errors="replace").splitlines()
-    pending = False
-    for line in lines:
-        if not line.startswith(PREFIX):
-            continue
-        try:
-            event = json.loads(line[len(PREFIX):])
-        except ValueError:
-            continue
-        if not isinstance(event, dict):
-            continue
-        if event.get("pid") != identity["pid"] or event.get("start") != identity["start"]:
-            continue
-        if event.get("event") == "cef-shutdown-begin":
-            pending = True
-        elif event.get("event") == "cef-shutdown-return":
-            pending = False
-    return pending
+    """One-shot read for controls; the live watcher reuses its cursor."""
+    return ShutdownLogCursor(path, identity).poll()
 
 
 def same_owner(processes, child, parent, browser, guard):
@@ -438,6 +482,8 @@ def _worker(spec):
             raise ValueError("The pinned diagnostic images changed")
         processes = Processes()
         first_seen, attempted = {}, set()
+        cursors = {target["child"]["pid"]: ShutdownLogCursor(Path(target["log"]), target["child"])
+                   for target in spec["targets"]}
         while True:
             for target in spec["targets"]:
                 child, parent = target["child"], target["parent"]
@@ -445,7 +491,7 @@ def _worker(spec):
                 if pid in attempted:
                     continue
                 if spec["mode"] == "watch":
-                    if not shutdown_pending(Path(target["log"]), child):
+                    if not cursors[pid].poll():
                         first_seen.pop(pid, None)
                         continue
                     first_seen.setdefault(pid, time.monotonic())
