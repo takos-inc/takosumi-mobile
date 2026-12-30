@@ -4,6 +4,7 @@ final class DownloadUITests: XCTestCase {
     private let app = XCUIApplication(bundleIdentifier: "com.takosumi.fixture.download")
     private let filesApp = XCUIApplication(bundleIdentifier: "com.apple.DocumentsApp")
     private var lastClosedAt: Date?
+    private var fixtureDestinationConfirmed = false
 
     private func menuAction(_ title: String) -> XCUIElement {
         let menu = app.buttons["メニュー"].firstMatch
@@ -171,7 +172,9 @@ final class DownloadUITests: XCTestCase {
                 value["closedDuringExport"] as? Bool == true && value["exportFileRetained"] as? Bool == true &&
                 value["exportCloseTimedOut"] as? Bool == false
         }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 20), .completed, app.staticTexts["fixture-receipt"].label)
+        let receiptResult = XCTWaiter.wait(for: [ready], timeout: 20)
+        XCTAssertEqual(receiptResult, .completed, app.staticTexts["fixture-receipt"].label)
+        if receiptResult == .completed && cookie && !blob { fixtureDestinationConfirmed = true }
     }
 
     private func exportToFixtureDocuments(afterSessionClose: Bool = false) {
@@ -250,29 +253,99 @@ final class DownloadUITests: XCTestCase {
             $0.otherElements["Browse View (Picker)"].firstMatch
         }
         // Files remembers the previously selected folder for the next export.
+        // A known current destination is safe to save directly.
         if filesExists({ $0.navigationBars["Download Fixture"] }) {
-            filesElement("OS Files export Save did not open", timeout: 30) { $0.buttons["Save"].firstMatch }.tap()
+            saveToFixtureDocuments()
+            return
+        }
+
+        // Prefer the actual destination folder when it is already visible.
+        // In particular, do this before considering Browse: iOS can expose a
+        // navigation BackButton labelled Browse while the picker is already
+        // inside a known Files location.
+        if let folder = firstHittableFilesElement({ $0.staticTexts["Download Fixture"].firstMatch }) {
+            folder.tap()
+            saveToFixtureDocuments()
+            return
+        }
+
+        let rememberedLocalParent = filesExists { host in
+            host.navigationBars.buttons["On My iPhone"].firstMatch
+        }
+        // The prior receipt proves the exact fixture destination was used.
+        // Reuse it only when Files has retained the location and Save is a
+        // real enabled control; a generic visible Save alone is insufficient.
+        if fixtureDestinationConfirmed && rememberedLocalParent,
+           let save = firstHittableFilesElement({ $0.buttons["Save"].firstMatch }) {
+            save.tap()
             waitForFilesDismissal()
             return
         }
-        let localElement: (XCUIApplication) -> XCUIElement = { host in
+
+        let localLocationRow: (XCUIApplication) -> XCUIElement = { host in
             let button = host.buttons["On My iPhone"].firstMatch
-            if button.exists { return button }
-            let text = host.staticTexts["On My iPhone"].firstMatch
-            if text.exists { return text }
+            if button.exists && button.identifier != "BackButton" { return button }
+            let cell = host.cells["On My iPhone"].firstMatch
+            if cell.exists { return cell }
             return host.otherElements["On My iPhone"].firstMatch
         }
-        // Already inside On My iPhone: its nav-bar title is not a row and
-        // must not be tapped as one; the folder list is reached directly.
-        if !filesExists({ $0.navigationBars.staticTexts["On My iPhone"].firstMatch }) {
-            // Browse is an optional route inside the same real picker; tap it
-            // only when either hierarchy actually shows it.
-            if let browse = filesOptional({ $0.buttons["Browse"].firstMatch }, timeout: 3) { browse.tap() }
-            filesElement("Files On My iPhone did not appear", timeout: 45) { localElement($0) }.tap()
+        let knownLocalRoute = rememberedLocalParent || filesExists { host in
+            host.navigationBars.staticTexts["On My iPhone"].firstMatch
         }
-        filesElement("Download Fixture folder did not appear", timeout: 30) { $0.staticTexts["Download Fixture"].firstMatch }.tap()
-        filesElement("OS Files export Save did not remain", timeout: 30) { $0.buttons["Save"].firstMatch }.tap()
+        if !knownLocalRoute, let local = firstHittableFilesElement(localLocationRow) {
+            local.tap()
+        } else if !knownLocalRoute {
+            // A Browse control that resolves to a generic BackButton is
+            // ambiguous. Preserve the current route and fail on the missing
+            // target below instead of navigating away from it.
+            if let browse = filesOptional({ $0.buttons["Browse"].firstMatch }, timeout: 3),
+               browse.identifier != "BackButton", browse.isEnabled, browse.isHittable {
+                browse.tap()
+            }
+            guard let local = filesHittableElement("Files On My iPhone did not appear", timeout: 45,
+                                                    localLocationRow) else { return }
+            local.tap()
+        }
+        // Entering the local location and already being inside it both lead
+        // through the actual fixture child before the Save control.
+        guard let folder = filesHittableElement("Download Fixture folder did not appear", timeout: 30, {
+            $0.staticTexts["Download Fixture"].firstMatch
+        }) else { return }
+        folder.tap()
+        saveToFixtureDocuments()
+    }
+
+    private func saveToFixtureDocuments() {
+        guard let save = filesHittableElement("OS Files export Save did not remain", timeout: 30, {
+            $0.buttons["Save"].firstMatch
+        }) else { return }
+        save.tap()
         waitForFilesDismissal()
+    }
+
+    private func firstHittableFilesElement(_ query: (XCUIApplication) -> XCUIElement) -> XCUIElement? {
+        for host in [app, filesApp] {
+            let element = query(host)
+            if element.exists && element.isEnabled && element.isHittable { return element }
+        }
+        return nil
+    }
+
+    private func filesHittableElement(_ what: String, timeout: TimeInterval,
+                                      _ query: (XCUIApplication) -> XCUIElement) -> XCUIElement? {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if let element = firstHittableFilesElement(query) { return element }
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+        let state = filesApp.state
+        let provider = state == .notRunning ? "DocumentsApp is not running" : filesApp.debugDescription
+        let attachment = XCTAttachment(string: "Host hierarchy:\n\(app.debugDescription)\n\nDocumentsApp state: \(state)\n\(provider)")
+        attachment.name = "Files route at failure: \(what)"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        XCTFail(what)
+        return nil
     }
 
     private func attachExportAction(_ action: XCUIElement, stage: String) {
