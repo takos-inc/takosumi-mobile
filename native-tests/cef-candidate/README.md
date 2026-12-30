@@ -2595,16 +2595,22 @@ operations, wait bounds and strict exit/receipt predicates remain unchanged.
 In this opt-in mode, an owned browser still inside `CefShutdown` after two seconds is sampled
 once for one second at 100 ms intervals, before Chromium's ten-second
 [teardown watchdog](https://github.com/chromium/chromium/blob/154.0.8037.98/chrome/browser/shutdown_watchdog_mac.cc).
-PID/birth, guard ancestry and both executable paths are checked before and
-after; changed identity discards the output. The sample subprocess has a
-seven-second limit and passes `-mayDie` to collect symbol locations before a
-target exits during sampling. Earlier three- and five-second attempts expired
-before producing a report. Kernel-state collection runs first with separate
-tool bounds, so seven seconds is not a total diagnostic bound and does not
-guarantee completion before the teardown watchdog. Its retained stack text is
-capped at 4 MiB and stderr at
-8 KiB. A timeout retains any partial stack and stderr only after the same
-identity readback, and remains a failed diagnostic, never a native pass.
+The watcher checks the PID, birth time, guard ancestry and both executable
+paths before and after sampling. If the identity changes, it discards the
+output. After earlier attempts with `-mayDie` timed out, the
+[sampler](../desktop/macos_shutdown_sample.py) returned to the default
+symbol lookup order. The seven-second limit starts after kernel state
+capture. The full diagnostic may therefore outlast the teardown watchdog.
+The watcher retains at most 4 MiB of stack text and 8 KiB of stderr.
+On timeout, it keeps partial output only after the same identity check.
+The diagnostic still fails.
+
+[The isolated Photopea run](https://github.com/takos-inc/takosumi-mobile/actions/runs/52665388794)
+on 2026-12-30 enabled the watcher. All three launches completed. None
+reached the sampling threshold, so the run produced no stack explaining
+the [earlier development build failure](https://github.com/takos-inc/takosumi-mobile/actions/runs/52645645314/job/162918106265).
+The packaged fixture passed in that earlier job. The intermittent shutdown
+failure in the development build remains open.
 The subprocess is reaped and the watcher joined before fixture cleanup.
 Filesystem/libproc reads have no hard IO deadline. A failed
 watcher-thread start still runs the close body; missing samples never change
