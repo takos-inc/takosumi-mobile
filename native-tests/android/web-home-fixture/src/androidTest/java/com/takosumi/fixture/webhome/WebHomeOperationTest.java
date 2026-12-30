@@ -81,6 +81,18 @@ public final class WebHomeOperationTest {
         // INITIAL_SAVE_OBSERVATION_WAIT_END
     }
 
+    // After a WebView navigation, UiAutomation can retain an empty virtual
+    // tree even though the newly rendered page is visible. Drop only the
+    // observing service's snapshot once within the existing wait. The next
+    // poll must still find the same enabled, visible node in the real App.
+    private int snapshotRefreshes;
+    private void refreshMissingSnapshot() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return;
+        UiAutomation observer = InstrumentationRegistry.getInstrumentation().getUiAutomation(
+            Configurator.getInstance().getUiAutomationFlags());
+        if (observer.clearCache()) diagnostic(result, "observerCacheClears", ++snapshotRefreshes);
+    }
+
     private UiObject2 one(BySelector selector) {
         return one(selector, null);
     }
@@ -115,12 +127,15 @@ public final class WebHomeOperationTest {
             }
         };
         boolean formScrollRequested = false;
+        int absentSamples = 0;
         do {
             if (keyboard != null && !keyboard.ready(keyboardProbe)) {
                 SystemClock.sleep(100);
                 continue;
             }
             UiObject2 value = device.findObject(inApp);
+            if (SystemClock.elapsedRealtime() >= end) break;
+            if (value == null && ++absentSamples == 2) refreshMissingSnapshot();
             if (value != null && value.isEnabled()) {
                 Rect bounds = value.getVisibleBounds();
                 if (!bounds.isEmpty()) {
@@ -653,11 +668,13 @@ public final class WebHomeOperationTest {
     private void draft(String value, String expectedProfile) {
         long end = SystemClock.elapsedRealtime() + 15000;
         List<UiObject2> lastFields = new ArrayList<>();
-        int samples = 0;
+        int samples = 0, absentSamples = 0;
         do {
             List<UiObject2> fields = device.findObjects(By.clazz("android.widget.EditText").pkg(TARGET));
             lastFields = fields;
             samples++;
+            if (SystemClock.elapsedRealtime() >= end) break;
+            if (fields.isEmpty() && ++absentSamples == 2) refreshMissingSnapshot();
             if (fields.size() == 1 && value.equals(fields.get(0).getText())) {
                 expect("Remote has no App IPC"); return;
             }

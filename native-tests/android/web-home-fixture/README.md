@@ -14,6 +14,16 @@ cargo build --locked --manifest-path native-tests/android/guard/Cargo.toml --tar
 python3 -B native-tests/android/run_web_home.py --out /absolute/new/private/evidence
 ```
 
+On API 34 or later, an element or draft lookup with two empty results clears
+the test service's [accessibility cache](https://developer.android.com/reference/android/app/UiAutomation#clearCache())
+once within the existing 15-second wait. This changes only the observer. It
+does not reload the WebView, change app data, repeat a gesture, or accept an
+image in place of the requested element. The result records the number of
+successful clears when nonzero. Runs 52299213989 and 52642936225 showed a
+rendered Personal home and Notes editor respectively, with no children in
+the corresponding accessibility document. They do not establish the cause
+or show what a screen reader would have announced.
+
 The ordinary product APK has private package `com.takosumi.fixture.android`.
 The driver and its instrumentation are `com.takosumi.fixture.webhome` and
 `.test`; instrumentation targets the driver so an actual product force-stop
